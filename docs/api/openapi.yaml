@@ -1,0 +1,1053 @@
+openapi: 3.1.0
+
+info:
+  title: Система управления созреванием сыра — Backend API
+  version: 0.1.0
+  description: |
+    Контракт backend-сервиса (MVP). Источник истины по архитектуре — `docs/Arch.md`.
+
+    **Правила:**
+    - Backend — единственный писатель в БД. Frontend и ML в БД не пишут.
+    - Всё время в API — модельное (`model_now`), не настенные часы.
+    - В MVP нет авторизации (NFR-04). Роль передаётся заголовком `X-Role` и влияет
+      только на набор доступных экранов, защитой не является.
+
+    **Коды ошибок:** 400 — невалидный запрос, 404 — объект не найден,
+    409 — конфликт состояния (например, повторное закрытие оповещения),
+    422 — ошибка схемы (стандарт FastAPI).
+
+servers:
+  - url: http://localhost:8000
+    description: Локальный запуск
+
+tags:
+  - name: ingest
+    description: Приём показаний от эмулятора
+  - name: cameras
+    description: Камеры, показания, режимы
+  - name: batches
+    description: Партии сыра
+  - name: alerts
+    description: Оповещения
+  - name: tasks
+    description: Задачи ухода
+  - name: summary
+    description: Сводка для руководителя
+  - name: stream
+    description: Живые обновления (SSE)
+  - name: settings
+    description: Настройки режимов
+  - name: internal
+    description: Служебные вызовы между сервисами
+
+paths:
+  /health:
+    get:
+      tags: [internal]
+      operationId: health
+      summary: Проверка живости сервиса
+      responses:
+        "200":
+          description: Сервис работает
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    const: ok
+                  db:
+                    type: string
+                    enum: [ok, degraded]
+
+  /api/v1/ingest:
+    post:
+      tags: [ingest]
+      operationId: ingestReadings
+      summary: Принять батч показаний от эмулятора
+      description: |
+        Единственная точка входа данных. Подробный контракт, правила валидации
+        и обработка — в `docs/api/ingest.md`.
+
+        Батч идемпотентен по паре `(camera_id, ts)`: повторная отправка тех же
+        показаний не создаёт дублей.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/IngestRequest"
+      responses:
+        "202":
+          description: Батч принят и обработан
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IngestResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /api/v1/cameras:
+    get:
+      tags: [cameras]
+      operationId: listCameras
+      summary: Обзор камер (FR-11)
+      description: |
+        Возвращает камеры с текущими значениями и состоянием. Камеры с
+        отклонениями идут первыми, внутри группы — по возрастанию `id`.
+      parameters:
+        - $ref: "#/components/parameters/Role"
+      responses:
+        "200":
+          description: Список камер
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Camera"
+
+  /api/v1/cameras/{camera_id}/readings:
+    get:
+      tags: [cameras]
+      operationId: listCameraReadings
+      summary: Показания камеры для графика (FR-12)
+      description: |
+        Возвращает ряд показаний за период вместе с границами режима
+        на тот же период. Для длинных периодов backend прореживает точки
+        до шага `step`, чтобы уложиться в NFR-02.
+      parameters:
+        - $ref: "#/components/parameters/CameraId"
+        - name: from
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date-time
+        - name: step
+          in: query
+          description: Желаемый шаг между точками в минутах модельного времени.
+          schema:
+            type: integer
+            minimum: 1
+            default: 10
+      responses:
+        "200":
+          description: Ряд показаний и границы режима
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReadingsSeries"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/cameras/{camera_id}/batches:
+    get:
+      tags: [batches]
+      operationId: listCameraBatches
+      summary: Партии в камере (FR-13)
+      parameters:
+        - $ref: "#/components/parameters/CameraId"
+        - name: status
+          in: query
+          schema:
+            $ref: "#/components/schemas/BatchStatus"
+      responses:
+        "200":
+          description: Список партий
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/BatchShort"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/batches:
+    post:
+      tags: [batches]
+      operationId: createBatch
+      summary: Зарегистрировать партию (FR-05)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BatchCreate"
+      responses:
+        "201":
+          description: Партия создана
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BatchDetails"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /api/v1/batches/{batch_id}:
+    get:
+      tags: [batches]
+      operationId: getBatch
+      summary: Карточка партии (FR-13, FR-16, FR-17)
+      description: |
+        Возраст и период созревания считаются на момент `now` модельного
+        времени. `time_out_of_regime` — суммарное время вне диапазона за всё
+        время созревания (аномальные показания не учитываются).
+      parameters:
+        - $ref: "#/components/parameters/BatchId"
+      responses:
+        "200":
+          description: Карточка партии
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BatchDetails"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/batches/{batch_id}/mass-checks:
+    post:
+      tags: [batches]
+      operationId: addMassCheck
+      summary: Внести контрольную массу (FR-15)
+      description: |
+        Backend считает потери в % от массы при закладке и возвращает
+        обновлённую карточку партии.
+      parameters:
+        - $ref: "#/components/parameters/BatchId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MassCheckCreate"
+      responses:
+        "201":
+          description: Контрольная масса сохранена
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BatchDetails"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/alerts:
+    get:
+      tags: [alerts]
+      operationId: listAlerts
+      summary: Журнал оповещений (FR-10)
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: "#/components/schemas/AlertStatus"
+        - name: level
+          in: query
+          schema:
+            $ref: "#/components/schemas/AlertLevel"
+        - $ref: "#/components/parameters/CameraIdQuery"
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date-time
+      responses:
+        "200":
+          description: Список оповещений, новые первыми
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Alert"
+
+  /api/v1/alerts/{alert_id}/ack:
+    post:
+      tags: [alerts]
+      operationId: ackAlert
+      summary: Принять оповещение в работу (FR-10)
+      parameters:
+        - $ref: "#/components/parameters/AlertId"
+      responses:
+        "200":
+          description: Оповещение переведено в ACKED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Alert"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /api/v1/alerts/{alert_id}/close:
+    post:
+      tags: [alerts]
+      operationId: closeAlert
+      summary: Закрыть оповещение (FR-10)
+      parameters:
+        - $ref: "#/components/parameters/AlertId"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                comment:
+                  type: string
+                  maxLength: 1000
+      responses:
+        "200":
+          description: Оповещение закрыто
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Alert"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /api/v1/alerts/{alert_id}/comments:
+    post:
+      tags: [alerts]
+      operationId: addAlertComment
+      summary: Добавить комментарий к оповещению (FR-10)
+      parameters:
+        - $ref: "#/components/parameters/AlertId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text:
+                  type: string
+                  minLength: 1
+                  maxLength: 1000
+      responses:
+        "201":
+          description: Комментарий добавлен
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Alert"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/tasks:
+    get:
+      tags: [tasks]
+      operationId: listCareTasks
+      summary: Задачи ухода на смену (FR-14)
+      parameters:
+        - name: date
+          in: query
+          description: Дата в модельном времени (YYYY-MM-DD). По умолчанию — текущая модельная.
+          schema:
+            type: string
+            format: date
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [open, done]
+      responses:
+        "200":
+          description: Список задач
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/CareTask"
+
+  /api/v1/tasks/{task_id}/done:
+    post:
+      tags: [tasks]
+      operationId: completeCareTask
+      summary: Отметить задачу выполненной (FR-14)
+      description: |
+        После отметки «перевернуть» backend планирует следующую задачу
+        через 7 суток модельного времени.
+      parameters:
+        - name: task_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Задача выполнена
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CareTask"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /api/v1/summary:
+    get:
+      tags: [summary]
+      operationId: getSummary
+      summary: Сводка за период (FR-18)
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date-time
+      responses:
+        "200":
+          description: Показатели за период
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Summary"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /api/v1/stream:
+    get:
+      tags: [stream]
+      operationId: streamEvents
+      summary: Поток живых обновлений (SSE)
+      description: |
+        `text/event-stream`. Формат события:
+
+        ```
+        event: reading
+        data: {"camera_id":1,"ts":"2026-12-01T10:00:00","temperature":15.3,"humidity":90.0}
+
+        event: camera_status
+        data: {"camera_id":2,"status":"warning","alert_id":17}
+
+        event: alert
+        data: {"alert_id":17,"camera_id":2,"parameter":"temperature","level":"warning"}
+        ```
+
+        Backend отправляет `retry: 3000`. Клиент переподключается автоматически
+        через `EventSource`. При первом подключении клиент получает `event: snapshot`
+        с текущим состоянием камер.
+      responses:
+        "200":
+          description: Поток событий
+          content:
+            text/event-stream:
+              schema:
+                type: string
+
+  /api/v1/settings/regimes:
+    get:
+      tags: [settings]
+      operationId: listRegimes
+      summary: Режимы камер (FR-04)
+      responses:
+        "200":
+          description: Список действующих режимов
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Regime"
+
+  /api/v1/settings/regimes/{camera_id}:
+    put:
+      tags: [settings]
+      operationId: updateRegime
+      summary: Изменить границы режима камеры (FR-04, NFR-05)
+      description: |
+        Изменение границ создаёт новую версию режима с `valid_from = model_now`.
+        Прошлые показания продолжают сверяться со старой версией.
+      parameters:
+        - $ref: "#/components/parameters/CameraId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegimeUpdate"
+      responses:
+        "200":
+          description: Режим обновлён
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Regime"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/internal/predictions:
+    post:
+      tags: [internal]
+      operationId: savePredictions
+      summary: Сохранить прогноз, посчитанный ML-сервисом
+      description: |
+        Вызывается backend'ом после ответа ML. Прямой доступ извне не нужен;
+        эндпоинт существует, потому что писать в БД может только backend.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [predictions]
+              properties:
+                predictions:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/Prediction"
+      responses:
+        "204":
+          description: Прогнозы сохранены
+
+components:
+  parameters:
+    Role:
+      name: X-Role
+      in: header
+      description: Роль пользователя в MVP. Не является защитой (NFR-04).
+      schema:
+        type: string
+        enum: [operator, technologist, manager]
+        default: operator
+    CameraId:
+      name: camera_id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    CameraIdQuery:
+      name: camera_id
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+    BatchId:
+      name: batch_id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    AlertId:
+      name: alert_id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+
+  responses:
+    BadRequest:
+      description: Невалидный запрос
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    NotFound:
+      description: Объект не найден
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Conflict:
+      description: Недопустимый переход состояния
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+
+  schemas:
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail:
+          type: string
+        code:
+          type: string
+
+    CameraStatus:
+      type: string
+      enum: [ok, warning, critical, no_data]
+      description: |
+        Состояние камеры. `no_data` — нет показаний 5 минут подряд (FR-02).
+
+    Camera:
+      type: object
+      required: [id, name, status, batches_count]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+          examples: ["Камера 1"]
+        status:
+          $ref: "#/components/schemas/CameraStatus"
+        temperature:
+          type: [number, "null"]
+          description: Последнее неаномальное показание, °C. null при `no_data`.
+        humidity:
+          type: [number, "null"]
+          description: Последнее неаномальное показание, %. null при `no_data`.
+        last_reading_at:
+          type: [string, "null"]
+          format: date-time
+        batches_count:
+          type: integer
+        active_alerts_count:
+          type: integer
+        regime:
+          $ref: "#/components/schemas/Regime"
+
+    ReadingsSeries:
+      type: object
+      required: [camera_id, points, regimes]
+      properties:
+        camera_id:
+          type: integer
+        points:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReadingPoint"
+        regimes:
+          type: array
+          description: Версии режима, действовавшие в запрошенном периоде.
+          items:
+            $ref: "#/components/schemas/Regime"
+
+    ReadingPoint:
+      type: object
+      required: [ts, is_anomaly]
+      properties:
+        ts:
+          type: string
+          format: date-time
+        temperature:
+          type: [number, "null"]
+        humidity:
+          type: [number, "null"]
+        is_anomaly:
+          type: boolean
+
+    Regime:
+      type: object
+      required: [camera_id, temp_min, temp_max, rh_min, rh_max, valid_from]
+      properties:
+        camera_id:
+          type: integer
+        temp_min:
+          type: number
+          examples: [14]
+        temp_max:
+          type: number
+          examples: [16]
+        rh_min:
+          type: number
+          examples: [88]
+        rh_max:
+          type: number
+          examples: [92]
+        valid_from:
+          type: string
+          format: date-time
+
+    RegimeUpdate:
+      type: object
+      required: [temp_min, temp_max, rh_min, rh_max]
+      properties:
+        temp_min:
+          type: number
+        temp_max:
+          type: number
+        rh_min:
+          type: number
+          minimum: 0
+          maximum: 100
+        rh_max:
+          type: number
+          minimum: 0
+          maximum: 100
+
+    BatchStatus:
+      type: string
+      enum: [active, ready, shipped, rejected]
+
+    BatchShort:
+      type: object
+      required: [id, number, started_at, age_days]
+      properties:
+        id:
+          type: integer
+        number:
+          type: string
+          examples: ["П-2026-014"]
+        camera_id:
+          type: integer
+        started_at:
+          type: string
+          format: date-time
+        age_days:
+          type: number
+          description: Возраст в сутках модельного времени (FR-06).
+        status:
+          $ref: "#/components/schemas/BatchStatus"
+
+    BatchCreate:
+      type: object
+      required: [number, cheese_type, started_at, camera_id, initial_mass]
+      properties:
+        number:
+          type: string
+        cheese_type:
+          type: string
+          examples: ["Голландский"]
+        started_at:
+          type: string
+          format: date-time
+        camera_id:
+          type: integer
+        initial_mass:
+          type: number
+          description: Масса при закладке, кг
+        milk_fat:
+          type: number
+          description: Жир молока, %
+        milk_protein:
+          type: number
+          description: Белок молока, %
+        milk_acidity:
+          type: number
+          description: Кислотность молока, °Т
+
+    BatchDetails:
+      allOf:
+        - $ref: "#/components/schemas/BatchShort"
+        - type: object
+          required: [initial_mass, time_out_of_regime_minutes, movements]
+          properties:
+            initial_mass:
+              type: number
+            milk_fat:
+              type: [number, "null"]
+            milk_protein:
+              type: [number, "null"]
+            milk_acidity:
+              type: [number, "null"]
+            aging_period:
+              type: integer
+              description: Номер периода созревания (1–3) по возрасту.
+            time_out_of_regime_minutes:
+              type: integer
+              description: Суммарное время вне диапазона за всё созревание.
+            mass_loss_pct:
+              type: [number, "null"]
+              description: Потери массы в % от массы при закладке (FR-15).
+            movements:
+              type: array
+              items:
+                $ref: "#/components/schemas/BatchMovement"
+            mass_checks:
+              type: array
+              items:
+                $ref: "#/components/schemas/MassCheck"
+            alerts:
+              type: array
+              items:
+                $ref: "#/components/schemas/Alert"
+            prediction:
+              anyOf:
+                - $ref: "#/components/schemas/Prediction"
+                - type: "null"
+
+    BatchMovement:
+      type: object
+      required: [camera_id, moved_at]
+      properties:
+        camera_id:
+          type: integer
+        moved_at:
+          type: string
+          format: date-time
+
+    MassCheck:
+      type: object
+      required: [measured_at, mass]
+      properties:
+        measured_at:
+          type: string
+          format: date-time
+        mass:
+          type: number
+          description: Масса, кг
+
+    MassCheckCreate:
+      type: object
+      required: [mass]
+      properties:
+        mass:
+          type: number
+          exclusiveMinimum: 0
+
+    AlertLevel:
+      type: string
+      enum: [warning, critical]
+      description: FR-07 — предупреждение через 5 минут, FR-08 — критическое через 60.
+
+    AlertStatus:
+      type: string
+      enum: [new, acked, closed]
+
+    Alert:
+      type: object
+      required: [id, camera_id, parameter, level, started_at, status]
+      properties:
+        id:
+          type: integer
+        camera_id:
+          type: integer
+        parameter:
+          type: string
+          enum: [temperature, humidity, no_data]
+        level:
+          $ref: "#/components/schemas/AlertLevel"
+        started_at:
+          type: string
+          format: date-time
+        ended_at:
+          type: [string, "null"]
+          format: date-time
+        status:
+          $ref: "#/components/schemas/AlertStatus"
+        value:
+          type: [number, "null"]
+          description: Значение, вызвавшее отклонение.
+        violated_bound:
+          type: [string, "null"]
+          enum: [temp_min, temp_max, rh_min, rh_max, "null"]
+        comment:
+          type: [string, "null"]
+
+    CareTask:
+      type: object
+      required: [id, batch_id, type, due_at, status]
+      properties:
+        id:
+          type: integer
+        batch_id:
+          type: integer
+        batch_number:
+          type: string
+        type:
+          type: string
+          enum: [turn, move]
+        due_at:
+          type: string
+          format: date-time
+        done_at:
+          type: [string, "null"]
+          format: date-time
+        status:
+          type: string
+          enum: [open, done]
+
+    Prediction:
+      type: object
+      required: [batch_id, computed_at, ready_date, risk_level]
+      properties:
+        batch_id:
+          type: integer
+        computed_at:
+          type: string
+          format: date-time
+        ready_date:
+          type: string
+          format: date
+          description: Прогноз даты готовности (FR-16).
+        days_left:
+          type: integer
+        risk_level:
+          type: string
+          enum: [low, medium, high]
+          description: Риск брака (FR-17).
+        probabilities:
+          type: object
+          additionalProperties:
+            type: number
+          description: Вероятности классов риска.
+        top_factors:
+          type: array
+          description: Факторы, повлиявшие на оценку риска (SHAP, топ-3).
+          items:
+            type: object
+            required: [feature, impact]
+            properties:
+              feature:
+                type: string
+                examples: ["hours_out_temp_7d"]
+              label:
+                type: string
+                examples: ["Часы вне диапазона по температуре за 7 суток"]
+              impact:
+                type: number
+              direction:
+                type: string
+                enum: [increases_risk, decreases_risk]
+
+    Summary:
+      type: object
+      required: [from, to, cameras]
+      properties:
+        from:
+          type: string
+          format: date-time
+        to:
+          type: string
+          format: date-time
+        cameras:
+          type: array
+          items:
+            type: object
+            required: [camera_id, minutes_in_regime, minutes_total]
+            properties:
+              camera_id:
+                type: integer
+              time_in_regime_pct:
+                type: number
+              minutes_in_regime:
+                type: integer
+              minutes_total:
+                type: integer
+              alerts_warning:
+                type: integer
+              alerts_critical:
+                type: integer
+        alerts:
+          type: object
+          properties:
+            warning:
+              type: integer
+            critical:
+              type: integer
+        avg_mass_loss_pct:
+          type: [number, "null"]
+        ready_soon:
+          type: array
+          description: Партии с готовностью в ближайшие 14 суток.
+          items:
+            type: object
+            properties:
+              batch_id:
+                type: integer
+              number:
+                type: string
+              ready_date:
+                type: string
+                format: date
+              risk_level:
+                type: string
+                enum: [low, medium, high]
+
+    # --- ingest ---
+    ReadingIn:
+      type: object
+      required: [camera_id, ts, temperature, humidity]
+      properties:
+        camera_id:
+          type: integer
+          minimum: 1
+        ts:
+          type: string
+          format: date-time
+          description: Модельное время показания.
+        temperature:
+          type: number
+          description: "Температура воздуха, °C"
+        humidity:
+          type: number
+          description: "Относительная влажность, %"
+      examples:
+        - camera_id: 2
+          ts: "2026-12-01T10:00:00"
+          temperature: 15.1
+          humidity: 90.2
+
+    IngestRequest:
+      type: object
+      required: [model_now, readings]
+      properties:
+        model_now:
+          type: string
+          format: date-time
+          description: Текущее модельное время эмулятора.
+        readings:
+          type: array
+          minItems: 1
+          maxItems: 2000
+          items:
+            $ref: "#/components/schemas/ReadingIn"
+      examples:
+        - model_now: "2026-12-01T10:03:00"
+          readings:
+            - camera_id: 2
+              ts: "2026-12-01T10:00:00"
+              temperature: 15.1
+              humidity: 90.2
+            - camera_id: 2
+              ts: "2026-12-01T10:01:00"
+              temperature: 16.4
+              humidity: 89.7
+            - camera_id: 2
+              ts: "2026-12-01T10:02:00"
+              temperature: 85.0
+              humidity: 89.8
+
+    IngestResponse:
+      type: object
+      required: [accepted, anomalies, duplicates]
+      properties:
+        accepted:
+          type: integer
+          description: Сколько показаний записано.
+        anomalies:
+          type: integer
+          description: Сколько помечено `is_anomaly` (FR-03).
+        duplicates:
+          type: integer
+          description: Сколько показаний уже было в БД и пропущено.
+        alerts_created:
+          type: integer
+        commands_issued:
+          type: integer
+        model_now:
+          type: string
+          format: date-time

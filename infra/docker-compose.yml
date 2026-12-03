@@ -1,0 +1,33 @@
+# Инфраструктура прототипа.
+# Запуск из корня репозитория:  make up
+# Эквивалент:  docker compose -f infra/docker-compose.yml up -d db
+#
+# На текущем этапе поднимается только PostgreSQL — он разблокирует backend и ML.
+# Backend, ML, эмулятор и frontend добавляются сюда по мере готовности модулей.
+
+name: cheese-ripening
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: cheese-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-cheese}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cheese_dev}
+      POSTGRES_DB: ${POSTGRES_DB:-cheese}
+      TZ: ${TZ:-Europe/Moscow}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - cheese_pgdata:/var/lib/postgresql/data
+      - ./initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-cheese} -d ${POSTGRES_DB:-cheese}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+volumes:
+  cheese_pgdata:

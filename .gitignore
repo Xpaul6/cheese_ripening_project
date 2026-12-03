@@ -1,0 +1,72 @@
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.venv/
+venv/
+env/
+.eggs/
+*.egg-info/
+build/
+dist/
+*.so
+
+# --- Тесты и качество кода ---
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.tox/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
+# --- Данные и артефакты моделей ---
+# Синтетика генерируется, в git её не храним.
+data/
+*.csv
+!tests/fixtures/**/*.csv
+*.parquet
+*.db
+*.sqlite3
+*.dump
+*.sql.gz
+ml/artifacts/
+*.pkl
+*.joblib
+*.onnx
+*.h5
+
+# --- Окружение ---
+.env
+.env.*
+!.env.example
+*.local
+
+# --- Frontend ---
+node_modules/
+dist-ssr/
+.vite/
+npm-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# --- Docker ---
+*.pid
+volumes/
+
+# --- IDE ---
+.idea/
+*.iml
+*.swp
+.vscode/*
+!.vscode/extensions.json
+
+# --- macOS ---
+.DS_Store
+._*
+
+# --- Логи ---
+*.log
+logs/

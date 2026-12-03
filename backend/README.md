@@ -1,0 +1,48 @@
+# Backend API
+
+Единый писатель в БД. Принимает показания от эмулятора, считает правила оповещений и команды оборудованию, отдаёт REST + SSE для дашборда.
+
+## Стек
+
+- Python 3.12
+- FastAPI + Uvicorn
+- Pydantic v2
+- SQLAlchemy 2.0 + Alembic, psycopg
+- APScheduler (суточные агрегаты, пересчёт прогноза, задачи ухода)
+- sse-starlette (SSE-поток)
+- pytest + httpx, ruff
+
+## Функции
+
+| Компонент | Ответственность | Требования |
+|-----------|-----------------|------------|
+| `ingest` | приём батча показаний, валидация, пометка аномалий, запись в БД | FR-01, FR-03 |
+| `rules` | машина состояний: 5 мин вне диапазона → предупреждение, 60 мин → критическое, 5 мин без данных → «нет данных» | FR-02, FR-07, FR-08 |
+| `control` | команды оборудованию и их снятие, журнал | FR-09 |
+| `domain` | партии, возраст и период, задачи ухода, контрольная масса, потери | FR-05, FR-06, FR-14, FR-15 |
+| `reporting` | время в режиме, сводка за период, агрегаты | FR-18, KPI 1–3 |
+| `stream` | SSE: `reading`, `camera_status`, `alert` | FR-11, NFR-01 |
+| `scheduler` | тик правил, суточные агрегаты, вызов ML, генерация задач | FR-14, FR-16 |
+
+## Взаимодействие
+
+- **Эмулятор → Backend:** `POST /api/v1/ingest` — батч `{model_now, readings[]}`.
+- **Backend → Эмулятор:** `POST /emu/{camera_id}/command` — команда оборудованию.
+- **Backend → ML:** `POST /predict` — список активных партий.
+- **Backend → Frontend:** REST + SSE (`/api/v1/stream`).
+- **Backend → PostgreSQL:** единственный источник записи.
+
+Контракты: `docs/api/ingest.md`, `docs/api/openapi.yaml`.
+
+## Структура
+
+```
+backend/app/
+├─ api/           # роутеры FastAPI
+├─ services/      # domain (партии, возраст, задачи) и reporting (время в режиме, сводка)
+├─ rules/         # валидация, машина состояний оповещений, control
+├─ repositories/  # SQLAlchemy — единственное место записи в БД
+├─ models/        # ORM-модели таблиц (docs/Arch.md §4)
+├─ schemas/       # Pydantic-схемы, держать в согласии с docs/api/openapi.yaml
+└─ jobs/          # APScheduler: тик правил, агрегаты, вызов ML, задачи ухода
+```
