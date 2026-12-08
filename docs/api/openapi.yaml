@@ -71,7 +71,9 @@ paths:
         и обработка — в `docs/api/ingest.md`.
 
         Батч идемпотентен по паре `(camera_id, ts)`: повторная отправка тех же
-        показаний не создаёт дублей.
+        показаний не создаёт дублей. На один такт отправляется один батч,
+        включающий все доступные показания по всем камерам. Поздние строки дополняют историю;
+        модельные часы и состояния не пересчитываются задним числом.
       requestBody:
         required: true
         content:
@@ -441,7 +443,7 @@ paths:
 
         ```
         event: reading
-        data: {"camera_id":1,"ts":"2026-12-01T10:00:00","temperature":15.3,"humidity":90.0}
+        data: {"camera_id":1,"ts":"2026-12-01T10:00:00Z","temperature":15.3,"humidity":90.0}
 
         event: camera_status
         data: {"camera_id":2,"status":"warning","alert_id":17}
@@ -600,7 +602,7 @@ components:
       type: string
       enum: [ok, warning, critical, no_data]
       description: |
-        Состояние камеры. `no_data` — нет показаний 5 минут подряд (FR-02).
+        Состояние камеры. `no_data` — нет неаномальных показаний 5 минут подряд (FR-02) или камера ещё не отправляла неаномальных показаний.
 
     Camera:
       type: object
@@ -853,7 +855,7 @@ components:
           description: Значение, вызвавшее отклонение.
         violated_bound:
           type: [string, "null"]
-          enum: [temp_min, temp_max, rh_min, rh_max, "null"]
+          enum: [temp_min, temp_max, rh_min, rh_max, null]
         comment:
           type: [string, "null"]
 
@@ -997,7 +999,7 @@ components:
           description: "Относительная влажность, %"
       examples:
         - camera_id: 2
-          ts: "2026-12-01T10:00:00"
+          ts: "2026-12-01T10:00:00Z"
           temperature: 15.1
           humidity: 90.2
 
@@ -1016,24 +1018,24 @@ components:
           items:
             $ref: "#/components/schemas/ReadingIn"
       examples:
-        - model_now: "2026-12-01T10:03:00"
+        - model_now: "2026-12-01T10:03:00Z"
           readings:
             - camera_id: 2
-              ts: "2026-12-01T10:00:00"
+              ts: "2026-12-01T10:00:00Z"
               temperature: 15.1
               humidity: 90.2
             - camera_id: 2
-              ts: "2026-12-01T10:01:00"
+              ts: "2026-12-01T10:01:00Z"
               temperature: 16.4
               humidity: 89.7
             - camera_id: 2
-              ts: "2026-12-01T10:02:00"
+              ts: "2026-12-01T10:02:00Z"
               temperature: 85.0
               humidity: 89.8
 
     IngestResponse:
       type: object
-      required: [accepted, anomalies, duplicates]
+      required: [accepted, anomalies, duplicates, alerts_created, commands_issued, model_now]
       properties:
         accepted:
           type: integer

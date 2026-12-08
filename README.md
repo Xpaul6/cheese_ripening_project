@@ -45,8 +45,10 @@ make help                 # все команды
 | ML-сервис | `http://localhost:8001` |
 | Эмулятор | `http://localhost:8002` |
 
-Остальные сервисы появятся в `infra/docker-compose.yml` по мере готовности
-модулей. Цели `seed`, `test`, `lint`, `fmt` пока заглушки.
+Compose поднимает PostgreSQL. Первый рабочий срез backend запускается
+отдельно по инструкции в [backend/README.md](backend/README.md).
+Цели `test`, `lint` и `fmt` работают для backend. Цель `seed` резервируется
+для будущего генератора синтетики.
 
 ## Требования к приёмке
 

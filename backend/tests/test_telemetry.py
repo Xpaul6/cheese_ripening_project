@@ -1,0 +1,233 @@
+import csv
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+from sqlalchemy import select
+
+from backend.app.models.telemetry import Reading
+
+START = datetime(2026, 12, 1, 10, tzinfo=UTC)
+FIXTURES = Path(__file__).resolve().parents[2] / "tests" / "fixtures"
+
+
+def at(minute):
+    return (START + timedelta(minutes=minute)).isoformat()
+
+
+def reading(camera, minute, temperature, humidity=90):
+    return {
+        "camera_id": camera,
+        "ts": at(minute),
+        "temperature": temperature,
+        "humidity": humidity,
+    }
+
+
+def fixture_readings(name):
+    with (FIXTURES / f"{name}.csv").open() as stream:
+        return [
+            (
+                {
+                    "ts": datetime.fromisoformat(row["время"]).replace(tzinfo=UTC).isoformat(),
+                    "camera_id": int(row["камера"]),
+                    "temperature": float(row["температура_С"]),
+                    "humidity": float(row["влажность_%"]),
+                },
+                row["аномалия"] == "да",
+            )
+            for row in csv.DictReader(stream)
+        ]
+
+
+def send(client, minute, readings):
+    response = client.post("/api/v1/ingest", json={"model_now": at(minute), "readings": readings})
+    assert response.status_code == 202, response.text
+    return response.json()
+
+
+def camera(client, camera_id):
+    return next(row for row in client.get("/api/v1/cameras").json() if row["id"] == camera_id)
+
+
+def alerts(client, **filters):
+    return client.get("/api/v1/alerts", params=filters).json()
+
+
+def test_health_and_seeded_cameras(client):
+    assert client.get("/health").json() == {"status": "ok", "db": "ok"}
+    rows = client.get("/api/v1/cameras").json()
+    assert [row["id"] for row in rows] == [1, 2, 3]
+    assert [row["status"] for row in rows] == ["no_data"] * 3
+
+    send(client, 0, [reading(1, 0, 10), reading(2, 0, 15), reading(3, 0, 13, 82)])
+    assert [row["status"] for row in client.get("/api/v1/cameras").json()] == ["ok"] * 3
+
+
+def test_temperature_warning_escalation_and_recovery(client):
+    readings = [row for row, _ in fixture_readings("temperature_alert")]
+    send(client, 5, readings[:6])
+    assert camera(client, 2)["status"] == "ok"
+
+    send(client, 6, readings[6:7])
+    warning = alerts(client, camera_id=2, status="new")
+    assert len(warning) == 1
+    assert warning[0]["level"] == "warning"
+    assert warning[0]["started_at"] == "2026-12-01T10:01:00Z"
+    assert warning[0]["value"] == 17
+    assert warning[0]["violated_bound"] == "temp_max"
+
+    send(client, 60, readings[7:61][::-1])
+    assert camera(client, 2)["status"] == "warning"
+    send(client, 61, readings[61:62])
+    (critical,) = alerts(client, camera_id=2, level="critical")
+    assert critical["id"] == warning[0]["id"]
+    assert camera(client, 2)["status"] == "critical"
+
+    send(client, 62, readings[62:])
+    (closed,) = alerts(client, camera_id=2, status="closed")
+    assert closed["ended_at"] == "2026-12-01T11:02:00Z"
+    assert camera(client, 2)["status"] == "ok"
+
+
+def test_camera_missing_while_other_camera_sends(client):
+    readings = [row for row, _ in fixture_readings("camera_offline")]
+    send(client, 4, readings[:6])
+    assert camera(client, 1)["status"] == "ok"
+    send(client, 5, readings[6:7])
+    assert camera(client, 1)["status"] == "no_data"
+    assert camera(client, 1)["temperature"] is None
+    (outage,) = alerts(client, camera_id=1)
+    assert outage["parameter"] == "no_data"
+    assert outage["started_at"] == "2026-12-01T10:05:00Z"
+    assert client.get("/api/v1/cameras").json()[0]["id"] == 1
+
+    send(client, 7, readings[7:])
+    assert camera(client, 1)["status"] == "ok"
+    assert alerts(client, camera_id=1)[0]["status"] == "closed"
+
+
+def test_anomalies_are_stored_but_do_not_create_regime_alerts(client, db_sessions):
+    fixture = fixture_readings("anomalies")
+    result = send(client, 5, [row for row, _ in fixture])
+    assert result["anomalies"] == 3
+    assert alerts(client, camera_id=2) == []
+    assert camera(client, 2)["temperature"] == 15
+    with db_sessions() as session:
+        flags = session.scalars(select(Reading.is_anomaly).order_by(Reading.ts)).all()
+    assert flags == [is_anomaly for _, is_anomaly in fixture]
+
+
+@pytest.mark.parametrize(
+    "bad_rows",
+    [
+        [],
+        [reading(99, 0, 15)],
+        [reading(2, 1, 15)],
+        [reading(2, 0, "NaN")],
+        [reading(2, 0, True)],
+        [dict(reading(2, 0, 15), ts="2026-12-01")],
+    ],
+)
+def test_invalid_batch_keeps_database_unchanged(client, bad_rows):
+    response = client.post("/api/v1/ingest", json={"model_now": at(0), "readings": bad_rows})
+    assert response.status_code == 400
+    assert "detail" in response.json()
+    assert send(client, 0, [reading(2, 0, 15)])["accepted"] == 1
+
+
+def test_unknown_camera_rolls_back_whole_batch(client):
+    row = reading(2, 0, 15)
+    invalid = [row, reading(99, 0, 15)]
+    assert (
+        client.post("/api/v1/ingest", json={"model_now": at(0), "readings": invalid}).status_code
+        == 400
+    )
+    assert camera(client, 2)["temperature"] is None
+    assert send(client, 0, [row])["accepted"] == 1
+
+
+def test_retries_duplicate_keys_and_clock_does_not_go_backward(client):
+    row = reading(2, 2, 15)
+    other_offset = dict(row, ts="2026-12-01T13:02:00+03:00")
+    first = send(client, 2, [row, other_offset])
+    assert first["accepted"] == first["duplicates"] == 1
+    assert send(client, 2, [row])["duplicates"] == 1
+    late = send(client, 1, [reading(2, 1, 11)])
+    assert late["accepted"] == 1
+    assert late["model_now"] == "2026-12-01T10:02:00Z"
+    assert camera(client, 2)["temperature"] == 15
+
+
+def test_concurrent_retries_are_idempotent(client):
+    batch = [reading(2, 0, 15)]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: send(client, 0, batch), range(2)))
+    assert sorted(result["accepted"] for result in results) == [0, 1]
+    assert sorted(result["duplicates"] for result in results) == [0, 1]
+
+
+def test_short_gap_restarts_unconfirmed_deviation_window(client):
+    send(client, 6, [reading(2, minute, 17) for minute in (0, 1, 2, 4, 5, 6)])
+    assert alerts(client, camera_id=2) == []
+    send(client, 9, [reading(2, minute, 17) for minute in (7, 8, 9)])
+    assert alerts(client, camera_id=2)[0]["level"] == "warning"
+
+
+def test_two_alert_episodes_in_one_transaction(client):
+    send(client, 5, [reading(2, minute, 17) for minute in range(6)])
+    send(
+        client,
+        12,
+        [reading(2, 6, 15)] + [reading(2, minute, 17) for minute in range(7, 13)],
+    )
+    assert [row["status"] for row in alerts(client, camera_id=2)] == ["new", "closed"]
+
+
+def test_late_valid_reading_is_a_baseline_for_anomaly_detection(client):
+    send(client, 1, [reading(2, 0, 15)])
+    send(client, 1, [reading(2, 1, 14)])
+    result = send(client, 2, [reading(2, 2, 20)])
+    assert result["anomalies"] == 1
+    assert camera(client, 2)["temperature"] == 15
+
+
+def test_invalid_readings_do_not_hide_loss_of_usable_telemetry(client):
+    send(client, 0, [reading(2, 0, 85)])
+    assert camera(client, 2)["status"] == "no_data"
+    assert alerts(client, camera_id=2) == []
+
+    send(client, 1, [reading(2, 1, 15)])
+    send(client, 6, [reading(2, 6, 85)])
+    assert camera(client, 2)["temperature"] is None
+    (outage,) = alerts(client, camera_id=2, status="new")
+    assert outage["parameter"] == "no_data"
+    assert outage["violated_bound"] is None
+
+    send(client, 7, [reading(2, 7, 85)])
+    assert alerts(client, camera_id=2, status="new")[0]["id"] == outage["id"]
+    send(client, 8, [reading(2, 8, 15)])
+    assert camera(client, 2)["status"] == "ok"
+
+
+def test_late_timestamp_at_datetime_lower_bound(client):
+    send(client, 0, [reading(2, 0, 15)])
+    earliest = "0001-01-01T00:00:00Z"
+    result = client.post(
+        "/api/v1/ingest",
+        json={
+            "model_now": earliest,
+            "readings": [dict(reading(2, 0, 15), ts=earliest)],
+        },
+    )
+    assert result.status_code == 202
+    assert result.json()["accepted"] == 1
+    assert result.json()["model_now"] == "2026-12-01T10:00:00Z"
+
+
+def test_ingest_swagger_documents_actual_validation_response(client):
+    schema = client.get("/openapi.json").json()
+    responses = schema["paths"]["/api/v1/ingest"]["post"]["responses"]
+    assert set(responses) == {"202", "400"}
+    assert responses["400"]["content"]["application/json"]["schema"]["$ref"].endswith("/ErrorOut")
