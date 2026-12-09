@@ -21,16 +21,16 @@
 
 ```bash
 cp .env.example .env
-docker compose up -d db
+make up
 ```
 
-Проверка: `docker compose ps` — контейнер `cheese-db` в состоянии `healthy`
+Проверка: `docker compose -f infra/docker-compose.yml ps` — сервис `db` в состоянии `healthy`
 (`pg_isready`). Данные лежат в volume `cheese_pgdata` и переживают перезапуск
 (NFR-03).
 
 ## Остановка
 
 ```bash
-docker compose down          # остановить, данные сохранить
-docker compose down -v       # остановить и удалить данные
+docker compose -f infra/docker-compose.yml down          # остановить, данные сохранить
+docker compose -f infra/docker-compose.yml down -v       # остановить и удалить данные
 ```

@@ -14,7 +14,17 @@
         <p class="eyebrow">Панель эмулятора</p>
         <h1>Камеры созревания</h1>
       </div>
-      <p class="connection" id="connection" role="status">Подключение к backend…</p>
+      <div class="top-controls">
+        <p class="connection" id="connection" role="status">Подключение к backend…</p>
+        <p class="hint" id="stream-state" role="status">Подключение SSE…</p>
+        <label>Роль
+          <select id="demo-role">
+            <option value="operator">Оператор</option>
+            <option value="technologist">Технолог</option>
+            <option value="manager">Руководитель</option>
+          </select>
+        </label>
+      </div>
     </header>
 
     <section aria-labelledby="camera-title">
@@ -26,6 +36,7 @@
       <section class="surface" aria-labelledby="scenario-title">
         <h2 id="scenario-title">Сценарии</h2>
         <p class="hint">Каждый запуск продвигает модельное время.</p>
+        <button type="button" class="telemetry-toggle" id="toggle-telemetry" disabled>Остановить поток показаний</button>
         <div class="scenarios" id="scenarios">
           <button data-scenario="normal" disabled>Нормальный режим</button>
           <button data-scenario="cooling_failure" disabled>Перегрев · камера 2 <small>6 мин</small></button>
@@ -77,11 +88,63 @@
       </div>
       <p class="plot-legend"><span>Показания</span><span>Границы режима</span><span>Аномалия</span></p>
       <section>
+        <div class="alert-heading">
+          <h3>Партии камеры</h3>
+          <button type="button" id="register-batch">Зарегистрировать партию</button>
+        </div>
+        <ul class="alerts" id="camera-batches"></ul>
+      </section>
+      <section>
         <h3>Журнал команд</h3>
         <p class="hint">Последние 30 команд камеры</p>
         <ul class="alerts" id="commands"></ul>
       </section>
     </details>
+    <details class="surface history" id="settings" hidden>
+      <summary>Настройки камер</summary>
+      <p class="hint" id="settings-status" role="status"></p>
+      <div class="history-controls">
+        <label>Камера <select id="settings-camera"></select></label>
+        <button type="button" id="add-camera">Добавить камеру</button>
+        <button type="button" id="toggle-camera">Отключить камеру</button>
+      </div>
+      <form class="batch-form" id="regime-form">
+        <label class="camera-new" hidden>Название<input name="name" maxlength="80"></label>
+        <label class="camera-new" hidden>Период (1–3)<input name="period_no" type="number" min="1" max="3" value="2"></label>
+        <label>Температура от, °C<input name="temp_min" type="number" min="-10" max="40" step="any" required></label>
+        <label>Температура до, °C<input name="temp_max" type="number" min="-10" max="40" step="any" required></label>
+        <label>Влажность от, %<input name="rh_min" type="number" min="0" max="100" step="any" required></label>
+        <label>Влажность до, %<input name="rh_max" type="number" min="0" max="100" step="any" required></label>
+        <button type="submit">Сохранить режим</button>
+      </form>
+    </details>
+    <dialog class="surface batch-dialog" id="batch-dialog" aria-labelledby="batch-title">
+      <div class="alert-heading">
+        <h2 id="batch-title">Карточка партии</h2>
+        <form method="dialog"><button>К камере</button></form>
+      </div>
+      <p class="error" id="batch-error" role="alert"></p>
+      <form class="batch-form" id="batch-form" hidden>
+        <label>Номер<input name="number" maxlength="120" required></label>
+        <label>Вид сыра<input name="cheese_type" value="Голландский" maxlength="120" required></label>
+        <label>Закладка (UTC)<input name="started_at" type="datetime-local" required></label>
+        <label>Масса при закладке, кг<input name="initial_mass" type="number" min="0.01" step="any" required></label>
+        <label>Жир, %<input name="milk_fat" type="number" min="0" max="100" step="any" required></label>
+        <label>Белок, %<input name="milk_protein" type="number" min="0" max="100" step="any" required></label>
+        <label>Кислотность, °Т<input name="milk_acidity" type="number" min="0" step="any" required></label>
+        <button type="submit">Сохранить партию</button>
+      </form>
+      <section id="batch-content" hidden>
+        <dl class="batch-stats" id="batch-stats"></dl>
+        <label>История условий <select id="batch-stays"></select></label>
+        <div class="charts">
+          <section><h3>Температура, °C</h3><canvas id="batch-temperature" role="img" aria-label="Температура партии"></canvas></section>
+          <section><h3>Влажность, %</h3><canvas id="batch-humidity" role="img" aria-label="Влажность партии"></canvas></section>
+        </div>
+        <h3>Оповещения за время выдержки</h3>
+        <ul id="batch-alerts" class="alerts"></ul>
+      </section>
+    </dialog>
     <dialog class="alert-dialog surface" id="alert-dialog" aria-labelledby="alert-dialog-title">
       <div class="alert-heading">
         <h2 id="alert-dialog-title">Оповещение</h2>

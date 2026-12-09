@@ -406,3 +406,36 @@ def test_comment_errors_and_parallel_writes(client):
     (saved,) = alerts(client, camera_id=2, limit=1)
     assert {row["text"] for row in saved["comments"]} == {"Первый", "Второй"}
     assert saved["comment"] == saved["comments"][-1]["text"]
+
+
+def test_batch_registration_and_recorded_exposure(client):
+    send(client, 1, [reading(1, 0, 10), reading(2, 0, 17), reading(2, 1, 85)])
+    payload = {
+        "number": "Приёмка-02",
+        "cheese_type": "Голландский",
+        "started_at": "2026-11-14T10:00:00Z",
+        "camera_id": 2,
+        "initial_mass": 12,
+        "milk_fat": 3.8,
+        "milk_protein": 3.2,
+        "milk_acidity": 18,
+    }
+    created = client.post("/api/v1/batches", json=payload)
+    assert created.status_code == 201, created.text
+    identifier = created.json()["id"]
+    assert client.post("/api/v1/batches", json=payload).status_code == 409
+    assert client.post("/api/v1/batches", json={**payload, "camera_id": 4}).status_code == 400
+    assert (
+        client.post("/api/v1/batches", json={**payload, "started_at": at(100)}).status_code == 400
+    )
+    send(client, 8, [reading(2, minute, 17) for minute in range(2, 8)] + [reading(2, 8, 15)])
+    result = client.get(f"/api/v1/batches/{identifier}").json()
+    assert result["aging_period"] == 2
+    assert 17 < result["age_days"] < 18
+    assert result["time_out_of_regime_minutes"] == 7
+    assert result["milk_protein"] == 3.2
+    assert len(result["alerts"]) == 1
+    assert result["history"][0]["from"] == "2026-12-01T10:00:00Z"
+    assert any(point["is_anomaly"] for point in result["history"][0]["points"])
+    assert camera(client, 2)["batches_count"] == 1
+    assert client.get("/api/v1/cameras/2/batches?status=active").json()[0]["id"] == identifier

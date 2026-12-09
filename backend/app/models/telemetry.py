@@ -57,6 +57,8 @@ class ModelClock(Base):
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
     started_at: Mapped[datetime | None] = mapped_column(TIMESTAMP)
     model_now: Mapped[datetime | None] = mapped_column(TIMESTAMP)
+    last_batch_model_now: Mapped[datetime | None] = mapped_column(TIMESTAMP)
+    last_batch_received_at: Mapped[datetime | None] = mapped_column(TIMESTAMP)
 
 
 class CameraRuleState(Base):
@@ -64,6 +66,7 @@ class CameraRuleState(Base):
 
     camera_id: Mapped[int] = mapped_column(ForeignKey("cameras.id"), primary_key=True)
     last_valid_at: Mapped[datetime | None] = mapped_column(TIMESTAMP)
+    monitoring_since: Mapped[datetime | None] = mapped_column(TIMESTAMP)
     temperature: Mapped[float | None]
     humidity: Mapped[float | None]
     temperature_since: Mapped[datetime | None] = mapped_column(TIMESTAMP)

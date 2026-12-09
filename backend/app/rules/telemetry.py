@@ -30,7 +30,7 @@ class AlertRules:
     def advance(
         self, state: CameraRuleState, ts: datetime, *, valid_reading_arrived: bool = False
     ) -> None:
-        last_valid_at = state.last_valid_at or self.started_at
+        last_valid_at = state.last_valid_at or state.monitoring_since or self.started_at
         silence = ts - last_valid_at
         # A usable reading present exactly at the deadline takes precedence over a timeout.
         if silence > WARNING_AFTER or (silence == WARNING_AFTER and not valid_reading_arrived):

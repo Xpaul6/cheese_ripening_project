@@ -21,7 +21,7 @@
 
 | Модуль | Стек | Документация |
 |--------|------|--------------|
-| Эмулятор датчиков | Python, FastAPI, numpy | [`emulator/README.md`](emulator/README.md) |
+| Эмулятор датчиков | Python, FastAPI, httpx | [`emulator/README.md`](emulator/README.md) |
 | Backend API | Python, FastAPI, SQLAlchemy, PostgreSQL | [`backend/README.md`](backend/README.md) |
 | ML-сервис | Python, FastAPI, LightGBM, SHAP | [`ml/README.md`](ml/README.md) |
 | Frontend | не выбран | [`frontend/README.md`](frontend/README.md) |
@@ -29,34 +29,50 @@
 
 ## Быстрый старт
 
-Нужны Docker и Python 3.12. Платные сервисы не используются.
+Из чистого checkout понадобятся Docker Compose, Python 3.12 и три терминала,
+открытые в корне репозитория.
+
+В первом терминале подготовьте окружение и запустите backend:
 
 ```bash
-cp .env.example .env      # один раз
-make up                   # PostgreSQL в Docker
-make api-docs             # проверить контракт API
-make help                 # все команды
+cp .env.example .env
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r backend/requirements-dev.txt -r emulator/requirements-dev.txt
+make up
+alembic -c backend/alembic.ini upgrade head
+uvicorn backend.app.main:app --port 8000
 ```
 
-| Сервис | Адрес |
-|--------|-------|
-| PostgreSQL | `localhost:5432` |
-| Backend API | `http://localhost:8000` |
-| ML-сервис | `http://localhost:8001` |
-| Эмулятор | `http://localhost:8002` |
+Во втором терминале запустите эмулятор и панель:
 
-Compose поднимает PostgreSQL. Первый рабочий срез backend запускается
-отдельно по инструкции в [backend/README.md](backend/README.md).
-Цели `test`, `lint` и `fmt` работают для backend и эмулятора. Цель `seed` резервируется
-для будущего генератора синтетики.
+```bash
+source .venv/bin/activate
+uvicorn emulator.emulator:app --port 8002
+```
+
+В третьем терминале зарегистрируйте демонстрационную партию:
+
+```bash
+source .venv/bin/activate
+make demo-seed
+```
+
+Откройте `http://localhost:8002/`. Эмулятор начнёт отправлять показания
+автоматически. При нестандартных портах укажите соответствующие
+`POSTGRES_PORT`, `DATABASE_URL`, `BACKEND_URL`, `EMULATOR_URL` в `.env`
+и подставьте порты сервисов в команды Uvicorn.
 
 ## Демонстрация телеметрии
 
-[Инструкция к панели сценариев](emulator/README.md) описывает запуск и
-последовательность для показа. Панель отображает фактические состояния камер
-и журнал оповещений после записи показаний в PostgreSQL.
+[Последовательность показа](emulator/README.md) описывает все обязательные
+сценарии и дополнительную проверку полного обрыва.
+
+```bash
+make test lint api-docs
+```
 
 ## Требования к приёмке
 
-MVP принят, если сценарии 1–7 из ТЗ проходят подряд на одной демонстрации без
-перезапуска. Подробности — раздел 6.1 ТЗ.
+MVP принимается, если сценарии 1–7 из раздела 7.1 ТЗ проходят подряд на одной
+демонстрации без перезапуска. Сценарии 8–10 относятся к полной защите.

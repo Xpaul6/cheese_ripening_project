@@ -5,6 +5,7 @@ from fastapi import APIRouter, HTTPException
 from sqlalchemy import func, select
 
 from backend.app.database import Session
+from backend.app.models.batches import Batch
 from backend.app.models.telemetry import Alert, Camera, ModelClock, Reading
 from backend.app.repositories.telemetry import (
     active_alerts,
@@ -77,6 +78,13 @@ def list_cameras() -> list[CameraOut]:
         for alert in active_alerts(session):
             alerts_by_camera[alert.camera_id].append(alert)
 
+        batch_counts = dict(
+            session.execute(
+                select(Batch.current_camera_id, func.count())
+                .where(Batch.status == "active")
+                .group_by(Batch.current_camera_id)
+            ).all()
+        )
         cameras = []
         for camera, state in active_cameras(session):
             alerts = alerts_by_camera[camera.id]
@@ -88,7 +96,7 @@ def list_cameras() -> list[CameraOut]:
                 temperature=None if status == "no_data" else state.temperature,
                 humidity=None if status == "no_data" else state.humidity,
                 last_reading_at=state.last_valid_at,
-                batches_count=0,
+                batches_count=batch_counts.get(camera.id, 0),
                 active_alerts_count=len(alerts),
             )
             if regimes[camera.id]:

@@ -1,3 +1,7 @@
+import asyncio
+import os
+from contextlib import asynccontextmanager, suppress
+
 from fastapi import FastAPI, Request
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
@@ -6,14 +10,36 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from backend.app.api.alerts import router as alerts_router
+from backend.app.api.batches import router as batches_router
 from backend.app.api.camera_history import router as camera_history_router
+from backend.app.api.settings import router as settings_router
+from backend.app.api.stream import router as stream_router
 from backend.app.api.telemetry import router
 from backend.app.database import Session
+from backend.app.jobs.watchdog import watch_telemetry
 
-app = FastAPI(title="Управление созреванием сыра", version="0.1.0")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    watchdog = None
+    if os.getenv("TELEMETRY_WATCHDOG", "1") == "1":
+        watchdog = asyncio.create_task(watch_telemetry())
+    try:
+        yield
+    finally:
+        if watchdog is not None:
+            watchdog.cancel()
+            with suppress(asyncio.CancelledError):
+                await watchdog
+
+
+app = FastAPI(title="Управление созреванием сыра", version="0.1.0", lifespan=lifespan)
 app.include_router(router)
 app.include_router(camera_history_router)
 app.include_router(alerts_router)
+app.include_router(batches_router)
+app.include_router(stream_router)
+app.include_router(settings_router)
 generate_openapi = app.openapi
 
 

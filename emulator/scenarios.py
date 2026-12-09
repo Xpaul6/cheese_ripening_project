@@ -41,20 +41,46 @@ def make_batch(
     first_minute: datetime,
     *,
     cooling: Callable[[int], float] | None = None,
+    regimes: dict[int, dict] | None = None,
 ) -> dict:
     settings = SETTINGS[scenario]
     if scenario == Scenario.RESTORE_COOLING and cooling is None:
         raise ValueError("Для восстановления требуется действующая команда охлаждения")
+    normal = (
+        NORMAL_READINGS
+        if regimes is None
+        else {
+            camera_id: (
+                (regime["temp_min"] + regime["temp_max"]) / 2,
+                (regime["rh_min"] + regime["rh_max"]) / 2,
+            )
+            for camera_id, regime in regimes.items()
+        }
+    )
     rows = []
     for minute in range(settings.minutes):
         timestamp = first_minute + timedelta(minutes=minute)
-        for camera_id, (temperature, humidity) in NORMAL_READINGS.items():
+        for camera_id, (temperature, humidity) in normal.items():
             if camera_id == settings.offline_camera:
                 continue
             if settings.temperature_override and camera_id == settings.temperature_override[0]:
-                temperature = settings.temperature_override[1]
+                temperature = (
+                    settings.temperature_override[1]
+                    if regimes is None
+                    else min(
+                        40,
+                        regimes[camera_id]["temp_max"] + 1.5,
+                    )
+                )
             if settings.humidity_override and camera_id == settings.humidity_override[0]:
-                humidity = settings.humidity_override[1]
+                humidity = (
+                    settings.humidity_override[1]
+                    if regimes is None
+                    else max(
+                        0,
+                        regimes[camera_id]["rh_min"] - 3,
+                    )
+                )
             if cooling is not None and camera_id == 2:
                 temperature = cooling(minute + 1)
             if settings.bad_sample and camera_id == 2 and minute == 1:

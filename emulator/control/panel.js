@@ -1,4 +1,6 @@
 import { drawChart } from "./chart.js";
+import { refreshBatchList, updateBatchClock } from "./batches.js";
+import "./settings.js";
 
 const statuses = {
   ok: "Норма",
@@ -44,6 +46,8 @@ const ackButton = document.querySelector("#ack-alert");
 const closeButton = document.querySelector("#close-alert");
 const alertError = document.querySelector("#alert-error");
 const connection = document.querySelector("#connection");
+const telemetryToggle = document.querySelector("#toggle-telemetry");
+const streamState = document.querySelector("#stream-state");
 const receipt = document.querySelector("#receipt");
 const error = document.querySelector("#error");
 const history = document.querySelector("#history");
@@ -62,6 +66,8 @@ let series = null;
 let alertSnapshot = "";
 let selectedAlert = null;
 let alertPending = false;
+let telemetryRunning = null;
+let streamTimer = null;
 
 function element(tag, value = "", className = "") {
   const node = document.createElement(tag);
@@ -100,6 +106,7 @@ function cameraCard(camera) {
     values.append(pair);
   }
   card.append(heading, values);
+  card.append(element("p", `Активные партии: ${camera.batches_count}`, "hint"));
   if (camera.regime) {
     const { temp_min, temp_max, rh_min, rh_max } = camera.regime;
     card.append(element("p", `Режим: ${temp_min}–${temp_max} °C · ${rh_min}–${rh_max} %`, "hint"));
@@ -225,25 +232,29 @@ function renderCharts() {
 }
 
 async function refreshHistory() {
-  if (!history.open) return;
+  if (!history.open || !historyCamera.value) return;
   const version = ++historyVersion;
   try {
     const data = await request(`/demo/cameras/${historyCamera.value}?period=${historyPeriod.value}`);
     if (version !== historyVersion) return;
     series = data;
+    if (data.to) updateBatchClock(data.to);
     historyStatus.textContent = `Модельное время UTC · шаг ${data.step} мин`;
     const rows = data.commands.map(commandRow);
     commands.replaceChildren(...(rows.length ? rows : [element("li", "Команд пока нет", "hint")]));
     renderCharts();
+    void refreshBatchList();
   } catch (reason) {
     if (version === historyVersion) historyStatus.textContent = reason.message;
   }
 }
 
 function changeHistory() {
+  historyVersion += 1;
   series = null;
+  void refreshBatchList();
   commands.replaceChildren();
-  historyStatus.textContent = "Загружаем историю…";
+  historyStatus.textContent = historyCamera.value ? "Загружаем историю…" : "Нет активных камер";
   renderCharts();
   void refreshHistory();
 }
@@ -256,6 +267,42 @@ historyCamera.addEventListener("change", changeHistory);
 historyPeriod.addEventListener("change", changeHistory);
 new ResizeObserver(renderCharts).observe(temperaturePlot);
 
+function updateCameraPicker(rows) {
+  const preferred = historyCamera.value;
+  const ordered = [...rows].sort((a, b) => a.id - b.id);
+  if (Array.from(historyCamera.options).every((option, i) => option.value === String(ordered[i]?.id)
+    && option.textContent === ordered[i]?.name) && historyCamera.options.length === ordered.length) return;
+  historyCamera.replaceChildren(...ordered.map(camera => {
+    const option = element("option", camera.name);
+    option.value = camera.id;
+    return option;
+  }));
+  if (ordered.some(camera => String(camera.id) === preferred)) historyCamera.value = preferred;
+  else if (history.open) changeHistory();
+}
+
+async function refreshTelemetryMode() {
+  try {
+    const mode = await request("/demo/telemetry");
+    telemetryRunning = mode.running;
+    telemetryToggle.textContent = telemetryRunning ? "Остановить поток показаний" : "Возобновить поток показаний";
+    telemetryToggle.disabled = false;
+  } catch (reason) {
+    error.textContent = reason.message;
+  }
+}
+
+telemetryToggle.addEventListener("click", async () => {
+  telemetryToggle.disabled = true;
+  try {
+    await request("/demo/telemetry", "PUT", { running: !telemetryRunning });
+    await refreshTelemetryMode();
+  } catch (reason) {
+    error.textContent = reason.message;
+    telemetryToggle.disabled = false;
+  }
+});
+
 function updateButtons() {
   buttons.forEach(button => { button.disabled = pending || !connected; });
 }
@@ -265,7 +312,9 @@ async function refresh() {
   try {
     const data = await request("/demo/snapshot");
     if (version !== snapshotVersion) return;
-    cameras.replaceChildren(...data.cameras.map(cameraCard));
+    const cards = data.cameras.map(cameraCard);
+    cameras.replaceChildren(...(cards.length ? cards : [element("p", "Нет активных камер", "hint")]));
+    updateCameraPicker(data.cameras);
     const renderedAlerts = JSON.stringify(data.alerts);
     if (renderedAlerts !== alertSnapshot) {
       alertSnapshot = renderedAlerts;
@@ -310,11 +359,36 @@ async function run(button) {
 }
 
 buttons.forEach(button => button.addEventListener("click", () => run(button)));
-async function poll() {
-  if (!pending) {
-    await Promise.all([refresh(), refreshHistory()]);
-    updateButtons();
-  }
-  setTimeout(poll, 2500);
+async function syncPanel() {
+  if (pending) return;
+  await Promise.all([refresh(), refreshHistory()]);
+  updateButtons();
 }
-poll();
+
+let live;
+
+function connectStream() {
+  const source = new EventSource("/demo/stream");
+  live = source;
+  source.addEventListener("open", () => { streamState.textContent = "SSE подключён"; });
+  source.addEventListener("error", () => {
+    streamState.textContent = "SSE переподключается";
+    if (source.readyState === EventSource.CLOSED) {
+      setTimeout(() => {
+        if (live === source) connectStream();
+      }, 3000);
+    }
+  });
+  for (const event of ["snapshot", "reading", "camera_status", "alert"]) {
+    source.addEventListener(event, () => {
+      clearTimeout(streamTimer);
+      streamTimer = setTimeout(syncPanel, 50);
+    });
+  }
+}
+connectStream();
+setInterval(() => {
+  if (live.readyState !== EventSource.OPEN) void syncPanel();
+}, 2500);
+void syncPanel();
+void refreshTelemetryMode();
