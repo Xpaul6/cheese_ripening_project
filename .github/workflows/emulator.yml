@@ -1,0 +1,32 @@
+name: Emulator
+
+on:
+  pull_request:
+    paths:
+      - "emulator/**"
+      - "docs/api/**"
+      - ".github/workflows/emulator.yml"
+      - "Makefile"
+      - "pyproject.toml"
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: emulator/requirements*.txt
+      - run: python -m pip install -r emulator/requirements-dev.txt
+      - run: make test-emulator
+      - run: make lint
+      - run: node --check emulator/control/panel.js
+      - run: node --check emulator/control/chart.js

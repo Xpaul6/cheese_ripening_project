@@ -1,12 +1,8 @@
-# Заглушка. Цели из Arch §6: up, seed, test.
-# Сейчас реально работает работа с БД: up / down / logs / psql / reset-db / api-docs.
-# Остальные цели печатают заглушку и будут наполняться по мере появления модулей.
-
 COMPOSE = docker compose --env-file .env -f infra/docker-compose.yml
 PYTHON ?= python3
 
 .DEFAULT_GOAL := help
-.PHONY: help up down logs psql reset-db seed test lint fmt api-docs
+.PHONY: help up down logs psql reset-db seed test test-backend test-emulator lint fmt api-docs
 
 help: ## Показать список целей
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) \
@@ -35,14 +31,20 @@ reset-db: .env ## Удалить volume с данными и поднять БД
 seed: ## TODO: сгенерировать синтетику (эмулятор + ~200 партий для ML)
 	@echo "seed: цель ещё не реализована — ждёт эмулятор/генератор"
 
-test: ## TODO: pytest по всему репозиторию
-	@echo "test: цель ещё не реализована — ждёт первые тесты backend"
+test: ## Тесты backend и эмулятора (нужен PostgreSQL)
+	$(PYTHON) -m pytest backend/tests emulator/tests
 
-lint: ## TODO: ruff check
-	@echo "lint: цель ещё не реализована — ждёт pyproject.toml"
+test-backend: ## Интеграционные тесты backend
+	$(PYTHON) -m pytest backend/tests
 
-fmt: ## TODO: ruff format
-	@echo "fmt: цель ещё не реализована — ждёт pyproject.toml"
+test-emulator: ## Тесты эмулятора без PostgreSQL
+	$(PYTHON) -m pytest emulator/tests
+
+lint: ## Проверить код backend и эмулятора
+	$(PYTHON) -m ruff check backend emulator
+
+fmt: ## Отформатировать код backend и эмулятора
+	$(PYTHON) -m ruff format backend emulator
 
 api-docs: ## Проверить, что openapi.yaml — валидный YAML
 	@if $(PYTHON) -c "import yaml" 2>/dev/null; then \
