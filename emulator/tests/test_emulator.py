@@ -188,3 +188,24 @@ def test_all_period_starts_at_first_persisted_sample_even_if_inserted_late():
         app.state.backend = mock
         assert client.get("/demo/cameras/2?period=all").status_code == 200
         client.portal.call(mock.aclose)
+
+
+def test_alert_actions_forward_payload_and_conflict():
+    def backend(request):
+        assert request.method == "POST"
+        assert request.url.path.startswith("/api/v1/alerts/12/")
+        if request.url.path.endswith("/comments"):
+            assert json.loads(request.content) == {"text": "Проверено"}
+            return httpx.Response(201, json={"id": 12, "comment": "Проверено"})
+        return httpx.Response(409, json={"detail": "Оповещение уже закрыто"})
+
+    with TestClient(app) as client:
+        mock = httpx.AsyncClient(base_url="http://backend", transport=httpx.MockTransport(backend))
+        app.state.backend = mock
+        response = client.post("/demo/alerts/12/comments", json={"text": "Проверено"})
+        assert response.status_code == 200
+        assert response.json()["comment"] == "Проверено"
+        response = client.post("/demo/alerts/12/ack")
+        assert response.status_code == 409
+        assert response.json()["detail"] == "Оповещение уже закрыто"
+        client.portal.call(mock.aclose)

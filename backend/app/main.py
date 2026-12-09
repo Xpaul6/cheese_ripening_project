@@ -5,6 +5,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
+from backend.app.api.alerts import router as alerts_router
 from backend.app.api.camera_history import router as camera_history_router
 from backend.app.api.telemetry import router
 from backend.app.database import Session
@@ -12,6 +13,7 @@ from backend.app.database import Session
 app = FastAPI(title="Управление созреванием сыра", version="0.1.0")
 app.include_router(router)
 app.include_router(camera_history_router)
+app.include_router(alerts_router)
 generate_openapi = app.openapi
 
 

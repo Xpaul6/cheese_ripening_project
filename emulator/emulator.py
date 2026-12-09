@@ -44,13 +44,28 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Эмулятор камер созревания", lifespan=lifespan)
 
 
-async def backend_json(client: httpx.AsyncClient, method: str, path: str, **kwargs):
+async def backend_json(
+    client: httpx.AsyncClient,
+    method: str,
+    path: str,
+    *,
+    relay_client_errors: bool = False,
+    **kwargs,
+):
     try:
         response = await client.request(method, path, **kwargs)
         response.raise_for_status()
         return response.json()
     except httpx.HTTPStatusError as error:
         status = error.response.status_code
+        if relay_client_errors and status in (404, 409, 422):
+            try:
+                detail = error.response.json().get("detail")
+            except (ValueError, AttributeError):
+                detail = None
+            if not isinstance(detail, str):
+                detail = "Проверьте данные оповещения"
+            raise HTTPException(status, detail) from error
         if status == 404:
             raise HTTPException(404, "Камера не найдена") from error
         raise HTTPException(502, f"Backend вернул HTTP {status} для {path}") from error
@@ -67,8 +82,24 @@ async def health():
 async def snapshot(request: Request):
     client = request.app.state.backend
     cameras = await backend_json(client, "GET", "/api/v1/cameras")
-    alerts = await backend_json(client, "GET", "/api/v1/alerts")
-    return {"cameras": cameras, "alerts": alerts[:12]}
+    alerts = await backend_json(client, "GET", "/api/v1/alerts", params={"limit": 12})
+    return {"cameras": cameras, "alerts": alerts}
+
+
+@app.post("/demo/alerts/{alert_id}/{action}")
+async def edit_alert(
+    alert_id: Annotated[int, ApiPath(ge=1, le=2_147_483_647)],
+    action: Literal["ack", "comments", "close"],
+    request: Request,
+    payload: dict | None = None,
+):
+    return await backend_json(
+        request.app.state.backend,
+        "POST",
+        f"/api/v1/alerts/{alert_id}/{action}",
+        json=payload,
+        relay_client_errors=True,
+    )
 
 
 @app.post("/emu/{camera_id}/command", status_code=204)

@@ -88,8 +88,8 @@ def test_temperature_warning_escalation_and_recovery(client):
     assert camera(client, 2)["status"] == "critical"
 
     send(client, 62, readings[62:])
-    (closed,) = alerts(client, camera_id=2, status="closed")
-    assert closed["ended_at"] == "2026-12-01T11:02:00Z"
+    (resolved,) = alerts(client, camera_id=2, status="new")
+    assert resolved["ended_at"] == "2026-12-01T11:02:00Z"
     assert camera(client, 2)["status"] == "ok"
 
 
@@ -107,7 +107,7 @@ def test_camera_missing_while_other_camera_sends(client):
 
     send(client, 7, readings[7:])
     assert camera(client, 1)["status"] == "ok"
-    assert alerts(client, camera_id=1)[0]["status"] == "closed"
+    assert alerts(client, camera_id=1)[0]["ended_at"] == "2026-12-01T10:07:00Z"
 
 
 def test_anomalies_are_stored_but_do_not_create_regime_alerts(client, db_sessions):
@@ -184,7 +184,9 @@ def test_two_alert_episodes_in_one_transaction(client):
         12,
         [reading(2, 6, 15)] + [reading(2, minute, 17) for minute in range(7, 13)],
     )
-    assert [row["status"] for row in alerts(client, camera_id=2)] == ["new", "closed"]
+    first, second = alerts(client, camera_id=2)
+    assert first["ended_at"] is None
+    assert second["ended_at"] == "2026-12-01T10:06:00Z"
 
 
 def test_late_valid_reading_is_a_baseline_for_anomaly_detection(client):
@@ -322,3 +324,85 @@ def test_camera_history_keeps_anomalies_when_downsampling_and_returns_regime(cli
         client.get(path.replace("/2/", "/99/"), params={"from": at(0), "to": at(3)}).status_code
         == 404
     )
+
+
+def test_operator_can_process_alert_after_cooling_has_restored_the_regime(client):
+    send(client, 5, [reading(2, minute, 17) for minute in range(6)])
+    (incident,) = alerts(client, camera_id=2)
+    path = f"/api/v1/alerts/{incident['id']}"
+    send(client, 6, [reading(2, 6, 16)])
+    assert camera(client, 2)["status"] == "ok"
+
+    response = client.post(f"{path}/ack")
+    assert response.status_code == 200
+    assert response.json()["status"] == "acked"
+    assert response.json()["acked_at"] == "2026-12-01T10:06:00Z"
+    assert client.post(f"{path}/ack").json() == response.json()
+
+    response = client.post(f"{path}/comments", json={"text": " Температура вернулась в режим. "})
+    assert response.status_code == 201
+    assert response.json()["comment"] == "Температура вернулась в режим."
+    assert response.json()["comments"][0]["id"] > 0
+
+    send(client, 7, [reading(2, 7, 16)])
+    response = client.post(f"{path}/close", json={"comment": "Работа завершена."})
+    assert response.status_code == 200
+    closed = response.json()
+    assert closed["status"] == "closed"
+    assert closed["ended_at"] == "2026-12-01T10:06:00Z"
+    assert closed["closed_at"] == "2026-12-01T10:07:00Z"
+    assert [item["text"] for item in closed["comments"]] == [
+        "Температура вернулась в режим.",
+        "Работа завершена.",
+    ]
+    assert [item["created_at"] for item in closed["comments"]] == [
+        "2026-12-01T10:06:00Z",
+        "2026-12-01T10:07:00Z",
+    ]
+    assert alerts(client, camera_id=2, status="closed") == [closed]
+    assert client.post(f"{path}/ack").status_code == 409
+    assert client.post(f"{path}/close", json={"comment": "Повтор."}).status_code == 409
+    assert alerts(client, camera_id=2, status="closed") == [closed]
+
+
+def test_closing_workflow_does_not_hide_unresolved_condition(client):
+    send(client, 5, [reading(2, minute, 17) for minute in range(6)])
+    (incident,) = alerts(client, camera_id=2)
+    path = f"/api/v1/alerts/{incident['id']}"
+    assert client.post(f"{path}/close").json()["ended_at"] is None
+
+    send(client, 60, [reading(2, minute, 17) for minute in range(6, 61)])
+    assert camera(client, 2)["status"] == "critical"
+    (current,) = alerts(client, camera_id=2)
+    assert current["id"] == incident["id"]
+    assert current["status"] == "closed"
+    assert current["level"] == "critical"
+    send(client, 61, [reading(2, 61, 15)])
+    assert camera(client, 2)["status"] == "ok"
+    (resolved,) = alerts(client, camera_id=2)
+    assert resolved["closed_at"] == "2026-12-01T10:05:00Z"
+    assert resolved["ended_at"] == "2026-12-01T11:01:00Z"
+
+
+def test_comment_errors_and_parallel_writes(client):
+    for action, body in (("ack", None), ("close", None), ("comments", {"text": "Текст"})):
+        assert client.post(f"/api/v1/alerts/999/{action}", json=body).status_code == 404
+
+    send(client, 5, [reading(2, minute, 17) for minute in range(6)])
+    (incident,) = alerts(client, camera_id=2)
+    path = f"/api/v1/alerts/{incident['id']}/comments"
+    for text in (" \t ", "а" * 1001, "Текст\x00после нуля"):
+        assert client.post(path, json={"text": text}).status_code == 422
+
+    close_path = f"/api/v1/alerts/{incident['id']}/close"
+    assert client.post(close_path, json={"comment": "Текст\x00"}).status_code == 422
+    assert alerts(client, camera_id=2)[0]["status"] == "new"
+
+    def comment(text):
+        return client.post(path, json={"text": text}).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert list(pool.map(comment, ["Первый", "Второй"])) == [201, 201]
+    (saved,) = alerts(client, camera_id=2, limit=1)
+    assert {row["text"] for row in saved["comments"]} == {"Первый", "Второй"}
+    assert saved["comment"] == saved["comments"][-1]["text"]

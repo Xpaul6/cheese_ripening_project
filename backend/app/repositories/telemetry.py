@@ -30,7 +30,7 @@ def regimes_by_camera(session: Session, through: datetime) -> dict[int, list[Reg
 
 
 def active_alerts(session: Session) -> list[Alert]:
-    return list(session.scalars(select(Alert).where(Alert.status != "closed")))
+    return list(session.scalars(select(Alert).where(Alert.ended_at.is_(None))))
 
 
 def existing_readings(session: Session, readings: list[ReadingIn]) -> set[tuple[int, datetime]]:

@@ -6,6 +6,11 @@ const statuses = {
   critical: "Критическое",
   no_data: "Нет данных",
 };
+const alertStatuses = {
+  new: "Новое",
+  acked: "В работе",
+  closed: "Закрыто",
+};
 const commandNames = {
   cool: "Охлаждение",
   heat: "Нагрев",
@@ -26,6 +31,18 @@ const time = new Intl.DateTimeFormat("ru-RU", {
 
 const cameras = document.querySelector("#cameras");
 const alerts = document.querySelector("#alerts");
+const alertDialog = document.querySelector("#alert-dialog");
+const alertTitle = document.querySelector("#alert-dialog-title");
+const alertDialogStatus = document.querySelector("#alert-dialog-status");
+const alertTimes = document.querySelector("#alert-dialog-times");
+const alertComments = document.querySelector("#alert-comments");
+const commentForm = document.querySelector("#alert-comment-form");
+const commentInput = document.querySelector("#alert-comment");
+const sendCommentButton = document.querySelector("#send-alert-comment");
+const leaveAlertButton = document.querySelector("#leave-alert");
+const ackButton = document.querySelector("#ack-alert");
+const closeButton = document.querySelector("#close-alert");
+const alertError = document.querySelector("#alert-error");
 const connection = document.querySelector("#connection");
 const receipt = document.querySelector("#receipt");
 const error = document.querySelector("#error");
@@ -42,6 +59,9 @@ let connected = false;
 let snapshotVersion = 0;
 let historyVersion = 0;
 let series = null;
+let alertSnapshot = "";
+let selectedAlert = null;
+let alertPending = false;
 
 function element(tag, value = "", className = "") {
   const node = document.createElement(tag);
@@ -50,8 +70,13 @@ function element(tag, value = "", className = "") {
   return node;
 }
 
-async function request(path, method = "GET") {
-  const response = await fetch(path, { method, cache: "no-store" });
+async function request(path, method = "GET", body) {
+  const options = { method, cache: "no-store" };
+  if (body !== undefined) {
+    options.headers = { "Content-Type": "application/json" };
+    options.body = JSON.stringify(body);
+  }
+  const response = await fetch(path, options);
   const result = await response.json();
   if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "Ошибка запроса");
   return result;
@@ -89,15 +114,95 @@ function alertRow(alert) {
     element("strong", `Камера ${alert.camera_id} · ${parameters[alert.parameter]}`),
     element("span", statuses[alert.level], `status ${alert.level}`),
   );
-  const status = alert.status === "closed" ? "Закрыто" : "Активно";
-  const details = [time.format(new Date(alert.started_at)), status];
+  const condition = alert.ended_at ? "Отклонение завершено" : "Отклонение продолжается";
+  const details = [time.format(new Date(alert.started_at)), alertStatuses[alert.status], condition];
   if (alert.violated_bound && alert.value != null) {
     const [unit, direction] = bounds[alert.violated_bound];
     details.push(`${measured(alert.value, unit)} · ${direction}`);
   }
   row.append(heading, element("p", details.join(" · "), "hint"));
+  if (alert.comment) row.append(element("p", alert.comment, "alert-comment-preview"));
+  const button = element("button", "Открыть оповещение", "open-alert");
+  button.type = "button";
+  button.dataset.alertId = alert.id;
+  button.addEventListener("click", () => openAlert(alert));
+  row.append(button);
   return row;
 }
+
+function renderAlertDialog() {
+  const alert = selectedAlert;
+  alertTitle.textContent = `Камера ${alert.camera_id} · ${parameters[alert.parameter]}`;
+  alertDialogStatus.textContent = alertStatuses[alert.status];
+  const moments = [`Начало ${time.format(new Date(alert.started_at))}`];
+  if (alert.ended_at) moments.push(`Отклонение завершено ${time.format(new Date(alert.ended_at))}`);
+  if (alert.acked_at) moments.push(`Принято ${time.format(new Date(alert.acked_at))}`);
+  if (alert.closed_at) moments.push(`Закрыто ${time.format(new Date(alert.closed_at))}`);
+  alertTimes.textContent = moments.join(" · ");
+  const rows = alert.comments.map(comment => {
+    const row = element("li");
+    row.append(element("p", comment.text, "comment-text"));
+    if (comment.created_at) {
+      row.append(element("p", time.format(new Date(comment.created_at)), "hint"));
+    }
+    return row;
+  });
+  alertComments.replaceChildren(...(rows.length ? rows : [element("li", "Комментариев пока нет", "hint")]));
+
+  leaveAlertButton.disabled = alertPending;
+  ackButton.disabled = alertPending || alert.status !== "new";
+  closeButton.disabled = alertPending || alert.status === "closed";
+  sendCommentButton.disabled = alertPending;
+  commentInput.disabled = alertPending;
+}
+
+function openAlert(alert) {
+  selectedAlert = alert;
+  commentInput.value = "";
+  alertError.textContent = "";
+  renderAlertDialog();
+  alertDialog.showModal();
+}
+
+async function applyAlertAction(action, body) {
+  if (alertPending || !selectedAlert) return;
+  alertPending = true;
+  snapshotVersion += 1;
+  alertError.textContent = "";
+  renderAlertDialog();
+  try {
+    selectedAlert = await request(`/demo/alerts/${selectedAlert.id}/${action}`, "POST", body);
+    if (action === "comments") commentInput.value = "";
+    await refresh();
+  } catch (reason) {
+    alertError.textContent = reason.message;
+    await refresh();
+  } finally {
+    alertPending = false;
+    renderAlertDialog();
+  }
+}
+
+leaveAlertButton.addEventListener("click", () => alertDialog.close());
+alertDialog.addEventListener("cancel", event => {
+  if (alertPending) event.preventDefault();
+});
+alertDialog.addEventListener("close", () => {
+  const button = alerts.querySelector(`[data-alert-id="${selectedAlert?.id}"]`);
+  if (button) button.focus();
+  selectedAlert = null;
+});
+ackButton.addEventListener("click", () => applyAlertAction("ack"));
+closeButton.addEventListener("click", () => applyAlertAction("close"));
+commentForm.addEventListener("submit", event => {
+  event.preventDefault();
+  const comment = commentInput.value.trim();
+  if (!comment) {
+    alertError.textContent = "Введите текст комментария";
+    return;
+  }
+  void applyAlertAction("comments", { text: comment });
+});
 
 function commandRow(command) {
   const row = element("li");
@@ -161,8 +266,19 @@ async function refresh() {
     const data = await request("/demo/snapshot");
     if (version !== snapshotVersion) return;
     cameras.replaceChildren(...data.cameras.map(cameraCard));
-    const rows = data.alerts.map(alertRow);
-    alerts.replaceChildren(...(rows.length ? rows : [element("li", "Оповещений пока нет", "hint")]));
+    const renderedAlerts = JSON.stringify(data.alerts);
+    if (renderedAlerts !== alertSnapshot) {
+      alertSnapshot = renderedAlerts;
+      const rows = data.alerts.map(alertRow);
+      alerts.replaceChildren(...(rows.length ? rows : [element("li", "Оповещений пока нет", "hint")]));
+      if (selectedAlert) {
+        const current = data.alerts.find(alert => alert.id === selectedAlert.id);
+        if (current) {
+          selectedAlert = current;
+          renderAlertDialog();
+        }
+      }
+    }
     if (!connected) error.textContent = "";
     connected = true;
     connection.textContent = "Backend подключён";

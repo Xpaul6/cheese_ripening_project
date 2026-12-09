@@ -1,8 +1,7 @@
 from collections import defaultdict
-from datetime import UTC, datetime
-from typing import Annotated
+from datetime import datetime
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException
 from sqlalchemy import func, select
 
 from backend.app.database import Session
@@ -13,16 +12,12 @@ from backend.app.repositories.telemetry import (
     regimes_by_camera,
 )
 from backend.app.schemas.telemetry import (
-    AlertLevel,
-    AlertOut,
-    AlertStatus,
     CameraOut,
     CameraStatus,
     ErrorOut,
     IngestRequest,
     IngestResponse,
     ModelClockOut,
-    ModelTime,
     RegimeOut,
 )
 from backend.app.services.command_delivery import dispatch_pending
@@ -102,29 +97,3 @@ def list_cameras() -> list[CameraOut]:
                 )
             cameras.append(result)
         return sorted(cameras, key=lambda camera: (camera.status == "ok", camera.id))
-
-
-@router.get("/alerts")
-def list_alerts(
-    status: AlertStatus | None = None,
-    level: AlertLevel | None = None,
-    camera_id: Annotated[int | None, Query(ge=1, le=2_147_483_647)] = None,
-    since: Annotated[ModelTime | None, Query(alias="from")] = None,
-    until: Annotated[ModelTime | None, Query(alias="to")] = None,
-) -> list[AlertOut]:
-    query = select(Alert).order_by(Alert.started_at.desc(), Alert.id.desc())
-    for column, value in [
-        (Alert.status, status),
-        (Alert.level, level),
-        (Alert.camera_id, camera_id),
-    ]:
-        if value is not None:
-            query = query.where(column == value)
-    if since is not None:
-        query = query.where(Alert.started_at >= since.astimezone(UTC))
-    if until is not None:
-        query = query.where(Alert.started_at <= until.astimezone(UTC))
-    with Session() as session:
-        return [
-            AlertOut.model_validate(alert, from_attributes=True) for alert in session.scalars(query)
-        ]

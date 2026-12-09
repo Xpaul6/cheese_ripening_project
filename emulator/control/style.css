@@ -67,3 +67,15 @@ button small { float: right; margin-left: .5em; font-weight: 500; }
 @media (max-width: 760px) {
   .charts { grid-template-columns: 1fr; }
 }
+.alert-comment-preview, .comment-text { overflow-wrap: anywhere; white-space: pre-wrap; }
+.alert-comment-preview { margin-top: 6px; font-size: .9rem; }
+.open-alert { margin-top: 8px; }
+.alert-dialog { width: min(520px, calc(100vw - 28px)); max-height: calc(100dvh - 28px); color: inherit; }
+.alert-dialog::backdrop { background: rgb(25 44 39 / 48%); }
+.comment-form { display: grid; gap: 8px; margin: 14px 0; }
+.comment-form textarea { width: 100%; padding: 8px 10px; resize: vertical; font: inherit; color: inherit; border: 1px solid var(--border); border-radius: 8px; }
+.comment-form button { justify-self: start; }
+.alert-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.alert-dialog button:first-child { color: #173c34; background: #f0f7f3; }
+.alert-dialog button:hover:not(:disabled) { background: #dfeee7; }
+.comment-text { margin: 0; }

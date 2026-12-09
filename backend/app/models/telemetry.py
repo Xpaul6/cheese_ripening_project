@@ -10,7 +10,7 @@ from sqlalchemy import (
     String,
     text,
 )
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 TIMESTAMP = DateTime(timezone=True)
 
@@ -78,7 +78,7 @@ class Alert(Base):
             "camera_id",
             "parameter",
             unique=True,
-            postgresql_where=text("status <> 'closed'"),
+            postgresql_where=text("ended_at IS NULL"),
         ),
     )
 
@@ -92,3 +92,19 @@ class Alert(Base):
     value: Mapped[float | None] = mapped_column(Float)
     violated_bound: Mapped[str | None]
     comment: Mapped[str | None]
+    acked_at: Mapped[datetime | None] = mapped_column(TIMESTAMP)
+    closed_at: Mapped[datetime | None] = mapped_column(TIMESTAMP)
+    comments: Mapped[list["AlertComment"]] = relationship(
+        order_by="AlertComment.id",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
+class AlertComment(Base):
+    __tablename__ = "alert_comments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    alert_id: Mapped[int] = mapped_column(ForeignKey("alerts.id", ondelete="CASCADE"), index=True)
+    text: Mapped[str]
+    created_at: Mapped[datetime | None] = mapped_column(TIMESTAMP)

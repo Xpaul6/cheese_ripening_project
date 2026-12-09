@@ -332,6 +332,7 @@ paths:
       tags: [alerts]
       operationId: listAlerts
       summary: Журнал оповещений (FR-10)
+      description: Статус работы оператора и окончание отклонения отражаются отдельно.
       parameters:
         - name: status
           in: query
@@ -352,6 +353,13 @@ paths:
           schema:
             type: string
             format: date-time
+        - name: limit
+          in: query
+          description: Максимальное число записей. По умолчанию выдаются все записи.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
       responses:
         "200":
           description: Список оповещений, новые первыми
@@ -367,6 +375,7 @@ paths:
       tags: [alerts]
       operationId: ackAlert
       summary: Принять оповещение в работу (FR-10)
+      description: Повторное принятие оповещения в работе сохраняет исходное время принятия.
       parameters:
         - $ref: "#/components/parameters/AlertId"
       responses:
@@ -386,6 +395,7 @@ paths:
       tags: [alerts]
       operationId: closeAlert
       summary: Закрыть оповещение (FR-10)
+      description: Допускается из статуса new или acked. Окончание отклонения фиксируется телеметрией.
       parameters:
         - $ref: "#/components/parameters/AlertId"
       requestBody:
@@ -396,7 +406,9 @@ paths:
               properties:
                 comment:
                   type: string
+                  minLength: 1
                   maxLength: 1000
+                  pattern: '^[^\x00]+$'
       responses:
         "200":
           description: Оповещение закрыто
@@ -408,12 +420,15 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "422":
+          description: Невалидный текст комментария
 
   /api/v1/alerts/{alert_id}/comments:
     post:
       tags: [alerts]
       operationId: addAlertComment
       summary: Добавить комментарий к оповещению (FR-10)
+      description: Добавляет запись в журнал комментариев, включая закрытые оповещения.
       parameters:
         - $ref: "#/components/parameters/AlertId"
       requestBody:
@@ -428,6 +443,7 @@ paths:
                   type: string
                   minLength: 1
                   maxLength: 1000
+                  pattern: '^[^\x00]+$'
       responses:
         "201":
           description: Комментарий добавлен
@@ -437,6 +453,8 @@ paths:
                 $ref: "#/components/schemas/Alert"
         "404":
           $ref: "#/components/responses/NotFound"
+        "422":
+          description: Невалидный текст комментария
 
   /api/v1/tasks:
     get:
@@ -974,6 +992,7 @@ components:
         ended_at:
           type: [string, "null"]
           format: date-time
+          description: Модельное время окончания отклонения. null, пока отклонение продолжается.
         status:
           $ref: "#/components/schemas/AlertStatus"
         value:
@@ -984,6 +1003,31 @@ components:
           enum: [temp_min, temp_max, rh_min, rh_max, null]
         comment:
           type: [string, "null"]
+          description: Последний сохранённый комментарий.
+        acked_at:
+          type: [string, "null"]
+          format: date-time
+        closed_at:
+          type: [string, "null"]
+          format: date-time
+          description: Модельное время закрытия оператором.
+        comments:
+          type: array
+          items:
+            $ref: "#/components/schemas/AlertComment"
+
+    AlertComment:
+      type: object
+      required: [id, text, created_at]
+      properties:
+        id:
+          type: integer
+        text:
+          type: string
+        created_at:
+          type: [string, "null"]
+          format: date-time
+          description: Модельное время записи. Для перенесённых старых комментариев может быть null.
 
     CareTask:
       type: object

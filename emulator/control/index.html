@@ -82,6 +82,25 @@
         <ul class="alerts" id="commands"></ul>
       </section>
     </details>
+    <dialog class="alert-dialog surface" id="alert-dialog" aria-labelledby="alert-dialog-title">
+      <div class="alert-heading">
+        <h2 id="alert-dialog-title">Оповещение</h2>
+        <button id="leave-alert" type="button">К журналу</button>
+      </div>
+      <p class="hint" id="alert-dialog-status" role="status"></p>
+      <p class="hint" id="alert-dialog-times"></p>
+      <ul class="alerts comments" id="alert-comments"></ul>
+      <form class="comment-form" id="alert-comment-form">
+        <label for="alert-comment">Комментарий</label>
+        <textarea id="alert-comment" maxlength="1000" rows="3" required></textarea>
+        <button type="submit" id="send-alert-comment">Добавить комментарий</button>
+      </form>
+      <div class="alert-actions">
+        <button type="button" id="ack-alert">Взять в работу</button>
+        <button type="button" id="close-alert">Закрыть оповещение</button>
+      </div>
+      <p class="error" id="alert-error" role="alert"></p>
+    </dialog>
   </main>
 </body>
 </html>
