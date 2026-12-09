@@ -90,6 +90,25 @@ paths:
         "400":
           $ref: "#/components/responses/BadRequest"
 
+  /api/v1/model-clock:
+    get:
+      tags: [ingest]
+      operationId: getModelClock
+      summary: Получить последнее принятое модельное время
+      description: Эмулятор использует его для возобновления отправки после перезапуска.
+      responses:
+        "200":
+          description: Время последнего принятого батча в UTC или null до первой отправки
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [model_now]
+                properties:
+                  model_now:
+                    type: [string, "null"]
+                    format: date-time
+
   /api/v1/cameras:
     get:
       tags: [cameras]

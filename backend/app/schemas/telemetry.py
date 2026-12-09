@@ -49,6 +49,10 @@ class IngestRequest(BaseModel):
     readings: Annotated[list[ReadingIn], Field(min_length=1, max_length=2000)]
 
 
+class ModelClockOut(BaseModel):
+    model_now: ModelTimeOut | None
+
+
 class IngestResponse(BaseModel):
     accepted: int
     anomalies: int

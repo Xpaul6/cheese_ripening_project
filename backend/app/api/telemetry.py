@@ -21,6 +21,7 @@ from backend.app.schemas.telemetry import (
     ErrorOut,
     IngestRequest,
     IngestResponse,
+    ModelClockOut,
     ModelTime,
     RegimeOut,
 )
@@ -48,6 +49,13 @@ def camera_status(alerts: list[Alert], last_valid_at: datetime | None) -> Camera
     if any(alert.level == "critical" for alert in alerts):
         return "critical"
     return "warning" if alerts else "ok"
+
+
+@router.get("/model-clock")
+def get_model_clock() -> ModelClockOut:
+    with Session() as session:
+        clock = session.get_one(ModelClock, 1)
+        return ModelClockOut(model_now=clock.model_now)
 
 
 @router.get("/cameras", response_model_exclude_unset=True)

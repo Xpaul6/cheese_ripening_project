@@ -231,3 +231,9 @@ def test_ingest_swagger_documents_actual_validation_response(client):
     responses = schema["paths"]["/api/v1/ingest"]["post"]["responses"]
     assert set(responses) == {"202", "400"}
     assert responses["400"]["content"]["application/json"]["schema"]["$ref"].endswith("/ErrorOut")
+
+
+def test_model_clock_is_available_before_first_batch_and_after_ingest(client):
+    assert client.get("/api/v1/model-clock").json() == {"model_now": None}
+    send(client, 2, [reading(2, 2, 15)])
+    assert client.get("/api/v1/model-clock").json() == {"model_now": "2026-12-01T10:02:00Z"}

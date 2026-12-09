@@ -5,7 +5,7 @@
 ## Рабочий срез
 
 Доступны `GET /health`, `POST /api/v1/ingest`, `GET /api/v1/cameras` и
-`GET /api/v1/alerts`. Начальная миграция создаёт три камеры с режимами из
+`GET /api/v1/alerts` и `GET /api/v1/model-clock`. Начальная миграция создаёт три камеры с режимами из
 ТЗ. Показания, состояние правил и журнал оповещений сохраняются в PostgreSQL.
 
 Из корня репозитория:
@@ -13,7 +13,7 @@
 ```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r backend/requirements-dev.txt
+python -m pip install -r backend/requirements-dev.txt -r emulator/requirements-dev.txt
 make up
 alembic -c backend/alembic.ini upgrade head
 uvicorn backend.app.main:app --port 8000

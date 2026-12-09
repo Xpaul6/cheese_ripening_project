@@ -1,0 +1,58 @@
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from enum import StrEnum
+
+
+class Scenario(StrEnum):
+    NORMAL = "normal"
+    COOLING_FAILURE = "cooling_failure"
+    LONG_COOLING_FAILURE = "long_cooling_failure"
+    HUMIDIFIER_FAILURE = "humidifier_failure"
+    CONNECTION_LOSS = "connection_loss"
+    BAD_READING = "bad_reading"
+
+
+@dataclass(frozen=True)
+class ScenarioSettings:
+    minutes: int
+    offline_camera: int | None = None
+    temperature_override: tuple[int, float] | None = None
+    humidity_override: tuple[int, float] | None = None
+    bad_sample: bool = False
+
+
+SETTINGS = {
+    Scenario.NORMAL: ScenarioSettings(minutes=1),
+    Scenario.COOLING_FAILURE: ScenarioSettings(minutes=6, temperature_override=(2, 17.5)),
+    Scenario.LONG_COOLING_FAILURE: ScenarioSettings(minutes=61, temperature_override=(2, 17.5)),
+    Scenario.HUMIDIFIER_FAILURE: ScenarioSettings(minutes=6, humidity_override=(3, 77)),
+    Scenario.CONNECTION_LOSS: ScenarioSettings(minutes=6, offline_camera=1),
+    Scenario.BAD_READING: ScenarioSettings(minutes=3, bad_sample=True),
+}
+
+NORMAL_READINGS = {1: (10, 90), 2: (15, 90), 3: (13, 82.5)}
+
+
+def make_batch(scenario: Scenario, first_minute: datetime) -> dict:
+    settings = SETTINGS[scenario]
+    rows = []
+    for minute in range(settings.minutes):
+        timestamp = first_minute + timedelta(minutes=minute)
+        for camera_id, (temperature, humidity) in NORMAL_READINGS.items():
+            if camera_id == settings.offline_camera:
+                continue
+            if settings.temperature_override and camera_id == settings.temperature_override[0]:
+                temperature = settings.temperature_override[1]
+            if settings.humidity_override and camera_id == settings.humidity_override[0]:
+                humidity = settings.humidity_override[1]
+            if settings.bad_sample and camera_id == 2 and minute == 1:
+                temperature = 85
+            rows.append(
+                dict(
+                    camera_id=camera_id,
+                    ts=timestamp.isoformat(),
+                    temperature=temperature,
+                    humidity=humidity,
+                )
+            )
+    return {"model_now": timestamp.isoformat(), "readings": rows}
