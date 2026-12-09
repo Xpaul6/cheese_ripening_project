@@ -29,6 +29,7 @@
         <div class="scenarios" id="scenarios">
           <button data-scenario="normal" disabled>Нормальный режим</button>
           <button data-scenario="cooling_failure" disabled>Перегрев · камера 2 <small>6 мин</small></button>
+          <button data-scenario="restore_cooling" disabled>Устранить отказ охлаждения · камера 2</button>
           <button data-scenario="long_cooling_failure" disabled>Длительный перегрев · камера 2 <small>61 мин</small></button>
           <button data-scenario="humidifier_failure" disabled>Падение влажности · камера 3 <small>6 мин</small></button>
           <button data-scenario="connection_loss" disabled>Обрыв связи · камера 1 <small>6 мин</small></button>
@@ -44,6 +45,43 @@
         <ul class="alerts" id="alerts"><li class="hint">Загружаем журнал…</li></ul>
       </section>
     </div>
+    <details class="surface history" id="history">
+      <summary>Графики и команды камеры</summary>
+      <div class="history-controls">
+        <label>Камера
+          <select id="history-camera">
+            <option value="1">Камера 1</option>
+            <option value="2" selected>Камера 2</option>
+            <option value="3">Камера 3</option>
+          </select>
+        </label>
+        <label>Период
+          <select id="history-period">
+            <option value="recent">Последние 2 часа</option>
+            <option value="day">Сутки</option>
+            <option value="week">Неделя</option>
+            <option value="all">Весь срок</option>
+          </select>
+        </label>
+      </div>
+      <p class="hint" id="history-status" role="status">Модельное время UTC</p>
+      <div class="charts">
+        <section>
+          <h3>Температура, °C</h3>
+          <canvas id="temperature-plot" role="img" aria-label="График температуры и границ режима"></canvas>
+        </section>
+        <section>
+          <h3>Влажность, %</h3>
+          <canvas id="humidity-plot" role="img" aria-label="График влажности и границ режима"></canvas>
+        </section>
+      </div>
+      <p class="plot-legend"><span>Показания</span><span>Границы режима</span><span>Аномалия</span></p>
+      <section>
+        <h3>Журнал команд</h3>
+        <p class="hint">Последние 30 команд камеры</p>
+        <ul class="alerts" id="commands"></ul>
+      </section>
+    </details>
   </main>
 </body>
 </html>

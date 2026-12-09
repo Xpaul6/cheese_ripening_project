@@ -10,8 +10,9 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
 from backend.app import database, main
-from backend.app.api import telemetry
+from backend.app.api import camera_history, telemetry
 from backend.app.models.telemetry import CameraRuleState
+from backend.app.services import command_delivery
 
 
 @pytest.fixture(scope="session")
@@ -43,10 +44,14 @@ def db_sessions():
 @pytest.fixture
 def client(db_sessions, monkeypatch):
     with db_sessions.begin() as session:
-        session.execute(text("TRUNCATE alerts, readings, camera_rule_state RESTART IDENTITY"))
+        session.execute(
+            text("TRUNCATE commands, alerts, readings, camera_rule_state RESTART IDENTITY")
+        )
         session.execute(text("UPDATE model_clock SET model_now = NULL, started_at = NULL"))
         session.add_all(CameraRuleState(camera_id=camera_id) for camera_id in (1, 2, 3))
     monkeypatch.setattr(telemetry, "Session", db_sessions)
+    monkeypatch.setattr(camera_history, "Session", db_sessions)
+    monkeypatch.setattr(command_delivery, "send_command", lambda *args: None)
     monkeypatch.setattr(main, "Session", db_sessions)
     with TestClient(main.app) as client:
         yield client

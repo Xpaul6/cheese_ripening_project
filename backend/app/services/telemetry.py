@@ -10,6 +10,7 @@ from backend.app.repositories.telemetry import (
     previous_valid_reading,
     regimes_by_camera,
 )
+from backend.app.rules.control import ControlRules
 from backend.app.rules.telemetry import MINUTE, AlertRules, is_anomaly
 from backend.app.schemas.telemetry import IngestRequest, IngestResponse
 
@@ -32,6 +33,7 @@ def ingest(session: Session, batch: IngestRequest) -> IngestResponse:
     if clock.started_at is None:
         clock.started_at = readings[0].ts
     rules = AlertRules(active_alerts(session), clock.started_at)
+    control = ControlRules(session)
     regimes = regimes_by_camera(session, through)
     seen = existing_readings(session, readings)
     accepted = anomalies = duplicates = 0
@@ -70,10 +72,13 @@ def ingest(session: Session, batch: IngestRequest) -> IngestResponse:
                     None,
                 )
                 rules.apply_reading(state, reading, regime)
+                if regime is not None:
+                    control.apply_reading(reading, regime)
 
     for state in states.values():
         rules.advance(state, through)
     session.add_all(rules.created)
+    session.add_all(control.created)
     clock.model_now = through
 
     return IngestResponse(
@@ -81,7 +86,7 @@ def ingest(session: Session, batch: IngestRequest) -> IngestResponse:
         anomalies=anomalies,
         duplicates=duplicates,
         alerts_created=len(rules.created),
-        commands_issued=0,
+        commands_issued=len(control.created),
         model_now=through,
     )
 

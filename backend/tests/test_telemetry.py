@@ -3,10 +3,12 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import httpx
 import pytest
 from sqlalchemy import select
 
 from backend.app.models.telemetry import Reading
+from backend.app.services import command_delivery
 
 START = datetime(2026, 12, 1, 10, tzinfo=UTC)
 FIXTURES = Path(__file__).resolve().parents[2] / "tests" / "fixtures"
@@ -234,6 +236,89 @@ def test_ingest_swagger_documents_actual_validation_response(client):
 
 
 def test_model_clock_is_available_before_first_batch_and_after_ingest(client):
-    assert client.get("/api/v1/model-clock").json() == {"model_now": None}
+    assert client.get("/api/v1/model-clock").json() == {
+        "model_now": None,
+        "history_started_at": None,
+    }
     send(client, 2, [reading(2, 2, 15)])
-    assert client.get("/api/v1/model-clock").json() == {"model_now": "2026-12-01T10:02:00Z"}
+    assert client.get("/api/v1/model-clock").json() == {
+        "model_now": "2026-12-01T10:02:00Z",
+        "history_started_at": "2026-12-01T10:02:00Z",
+    }
+    send(client, 0, [reading(2, 0, 15)])
+    assert client.get("/api/v1/model-clock").json() == {
+        "model_now": "2026-12-01T10:02:00Z",
+        "history_started_at": "2026-12-01T10:00:00Z",
+    }
+
+
+def test_control_delivers_issue_and_release_once_even_when_batches_repeat(client, monkeypatch):
+    delivered = []
+    monkeypatch.setattr(
+        command_delivery,
+        "send_command",
+        lambda http, camera_id, event: delivered.append((camera_id, event)),
+    )
+    row = reading(2, 1, 17.5)
+    assert send(client, 1, [row])["commands_issued"] == 1
+    assert camera(client, 2)["status"] == "ok"  # Equipment reacts before the alert window.
+    assert send(client, 1, [row])["commands_issued"] == 0
+    assert send(client, 2, [reading(2, 2, 85)])["commands_issued"] == 0
+    (active,) = client.get("/api/v1/cameras/2/commands?active=true").json()
+    assert active["type"] == "cool"
+    assert active["issued_delivered"]
+
+    send(client, 3, [reading(2, 3, 16)])
+    (row,) = client.get("/api/v1/cameras/2/commands").json()
+    assert row["released_at"] == "2026-12-01T10:03:00Z"
+    assert row["released_delivered"]
+    assert client.get("/api/v1/cameras/2/commands?active=true").json() == []
+    assert [(camera_id, event.enabled) for camera_id, event in delivered] == [(2, True), (2, False)]
+    assert {event.command_id for _, event in delivered} == {row["id"]}
+
+
+def test_delivery_failure_keeps_command_for_retry(client, monkeypatch):
+    def unavailable(*args):
+        raise httpx.ConnectError("emulator offline")
+
+    monkeypatch.setattr(command_delivery, "send_command", unavailable)
+    row = reading(2, 1, 17.5)
+    assert send(client, 1, [row])["commands_issued"] == 1
+    path = "/api/v1/cameras/2/commands"
+    assert client.get(path).json()[0]["issued_delivered"] is False
+
+    calls = []
+    monkeypatch.setattr(command_delivery, "send_command", lambda *args: calls.append(args))
+    assert send(client, 1, [row])["commands_issued"] == 0
+    assert len(calls) == 1
+    assert client.get(path).json()[0]["issued_delivered"] is True
+
+
+def test_control_switches_opposing_actions_and_reopens_a_previous_type(client):
+    rows = [reading(2, 0, 17, 93), reading(2, 1, 13, 87), reading(2, 2, 17, 93)]
+    assert send(client, 2, rows)["commands_issued"] == 6
+    path = "/api/v1/cameras/2/commands"
+    active = client.get(path, params={"active": True}).json()
+    assert {row["type"] for row in active} == {"cool", "dehumidify"}
+    assert len(client.get(path).json()) == 6
+
+
+def test_camera_history_keeps_anomalies_when_downsampling_and_returns_regime(client):
+    rows = [reading(2, 0, 15), reading(2, 1, 85), reading(2, 2, 17), reading(2, 3, 15.5)]
+    send(client, 3, rows)
+    path = "/api/v1/cameras/2/readings"
+    response = client.get(path, params={"from": at(0), "to": at(3), "step": 3})
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert [point["ts"] for point in result["points"]] == [
+        "2026-12-01T10:01:00Z",
+        "2026-12-01T10:02:00Z",
+        "2026-12-01T10:03:00Z",
+    ]
+    assert [point["is_anomaly"] for point in result["points"]] == [True, False, False]
+    assert result["regimes"][0]["temp_max"] == 16
+    assert client.get(path, params={"from": at(3), "to": at(0)}).status_code == 400
+    assert (
+        client.get(path.replace("/2/", "/99/"), params={"from": at(0), "to": at(3)}).status_code
+        == 404
+    )

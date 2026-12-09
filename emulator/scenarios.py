@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -10,6 +11,7 @@ class Scenario(StrEnum):
     HUMIDIFIER_FAILURE = "humidifier_failure"
     CONNECTION_LOSS = "connection_loss"
     BAD_READING = "bad_reading"
+    RESTORE_COOLING = "restore_cooling"
 
 
 @dataclass(frozen=True)
@@ -28,13 +30,21 @@ SETTINGS = {
     Scenario.HUMIDIFIER_FAILURE: ScenarioSettings(minutes=6, humidity_override=(3, 77)),
     Scenario.CONNECTION_LOSS: ScenarioSettings(minutes=6, offline_camera=1),
     Scenario.BAD_READING: ScenarioSettings(minutes=3, bad_sample=True),
+    Scenario.RESTORE_COOLING: ScenarioSettings(minutes=5),
 }
 
 NORMAL_READINGS = {1: (10, 90), 2: (15, 90), 3: (13, 82.5)}
 
 
-def make_batch(scenario: Scenario, first_minute: datetime) -> dict:
+def make_batch(
+    scenario: Scenario,
+    first_minute: datetime,
+    *,
+    cooling: Callable[[int], float] | None = None,
+) -> dict:
     settings = SETTINGS[scenario]
+    if scenario == Scenario.RESTORE_COOLING and cooling is None:
+        raise ValueError("Для восстановления требуется действующая команда охлаждения")
     rows = []
     for minute in range(settings.minutes):
         timestamp = first_minute + timedelta(minutes=minute)
@@ -45,6 +55,8 @@ def make_batch(scenario: Scenario, first_minute: datetime) -> dict:
                 temperature = settings.temperature_override[1]
             if settings.humidity_override and camera_id == settings.humidity_override[0]:
                 humidity = settings.humidity_override[1]
+            if cooling is not None and camera_id == 2:
+                temperature = cooling(minute + 1)
             if settings.bad_sample and camera_id == 2 and minute == 1:
                 temperature = 85
             rows.append(

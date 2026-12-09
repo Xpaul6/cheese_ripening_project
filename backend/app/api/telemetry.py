@@ -3,10 +3,10 @@ from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from backend.app.database import Session
-from backend.app.models.telemetry import Alert, ModelClock
+from backend.app.models.telemetry import Alert, Camera, ModelClock, Reading
 from backend.app.repositories.telemetry import (
     active_alerts,
     active_cameras,
@@ -25,6 +25,7 @@ from backend.app.schemas.telemetry import (
     ModelTime,
     RegimeOut,
 )
+from backend.app.services.command_delivery import dispatch_pending
 from backend.app.services.telemetry import INITIAL_REGIME_DATE, InvalidBatch, ingest
 
 router = APIRouter(prefix="/api/v1")
@@ -38,9 +39,11 @@ router = APIRouter(prefix="/api/v1")
 def ingest_readings(batch: IngestRequest) -> IngestResponse:
     try:
         with Session.begin() as session:
-            return ingest(session, batch)
+            result = ingest(session, batch)
     except InvalidBatch as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
+    dispatch_pending(Session)
+    return result
 
 
 def camera_status(alerts: list[Alert], last_valid_at: datetime | None) -> CameraStatus:
@@ -54,8 +57,20 @@ def camera_status(alerts: list[Alert], last_valid_at: datetime | None) -> Camera
 @router.get("/model-clock")
 def get_model_clock() -> ModelClockOut:
     with Session() as session:
-        clock = session.get_one(ModelClock, 1)
-        return ModelClockOut(model_now=clock.model_now)
+        # Each camera uses the leading (camera_id, ts) index to find its first row.
+        first_reading_by_camera = (
+            select(Reading.ts)
+            .where(Reading.camera_id == Camera.id)
+            .order_by(Reading.ts)
+            .limit(1)
+            .correlate(Camera)
+            .scalar_subquery()
+        )
+        earliest = select(func.min(first_reading_by_camera)).select_from(Camera).scalar_subquery()
+        model_now, history_started_at = session.execute(
+            select(ModelClock.model_now, earliest).where(ModelClock.id == 1)
+        ).one()
+        return ModelClockOut(model_now=model_now, history_started_at=history_started_at)
 
 
 @router.get("/cameras", response_model_exclude_unset=True)

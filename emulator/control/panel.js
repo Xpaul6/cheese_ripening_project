@@ -1,8 +1,16 @@
+import { drawChart } from "./chart.js";
+
 const statuses = {
   ok: "Норма",
   warning: "Предупреждение",
   critical: "Критическое",
   no_data: "Нет данных",
+};
+const commandNames = {
+  cool: "Охлаждение",
+  heat: "Нагрев",
+  humidify: "Увлажнение",
+  dehumidify: "Осушение",
 };
 const bounds = {
   temp_min: ["°C", "ниже нижней границы"],
@@ -21,10 +29,19 @@ const alerts = document.querySelector("#alerts");
 const connection = document.querySelector("#connection");
 const receipt = document.querySelector("#receipt");
 const error = document.querySelector("#error");
+const history = document.querySelector("#history");
+const historyCamera = document.querySelector("#history-camera");
+const historyPeriod = document.querySelector("#history-period");
+const historyStatus = document.querySelector("#history-status");
+const commands = document.querySelector("#commands");
+const temperaturePlot = document.querySelector("#temperature-plot");
+const humidityPlot = document.querySelector("#humidity-plot");
 const buttons = [...document.querySelectorAll("[data-scenario]")];
 let pending = false;
 let connected = false;
 let snapshotVersion = 0;
+let historyVersion = 0;
+let series = null;
 
 function element(tag, value = "", className = "") {
   const node = document.createElement(tag);
@@ -82,6 +99,58 @@ function alertRow(alert) {
   return row;
 }
 
+function commandRow(command) {
+  const row = element("li");
+  const heading = element("div", "", "alert-heading");
+  const state = command.released_at ? "Снята" : "Активна";
+  const delivered = command.released_at ? command.released_delivered : command.issued_delivered;
+  heading.append(
+    element("strong", commandNames[command.type]),
+    element("span", delivered ? state : `${state} · ожидает доставки`, "status"),
+  );
+  const moments = [`Выдана ${time.format(new Date(command.issued_at))}`];
+  if (command.released_at) moments.push(`Снята ${time.format(new Date(command.released_at))}`);
+  row.append(heading, element("p", moments.join(" · "), "hint"));
+  return row;
+}
+
+function renderCharts() {
+  drawChart(temperaturePlot, series, "temperature", "temp_min", "temp_max");
+  drawChart(humidityPlot, series, "humidity", "rh_min", "rh_max");
+}
+
+async function refreshHistory() {
+  if (!history.open) return;
+  const version = ++historyVersion;
+  try {
+    const data = await request(`/demo/cameras/${historyCamera.value}?period=${historyPeriod.value}`);
+    if (version !== historyVersion) return;
+    series = data;
+    historyStatus.textContent = `Модельное время UTC · шаг ${data.step} мин`;
+    const rows = data.commands.map(commandRow);
+    commands.replaceChildren(...(rows.length ? rows : [element("li", "Команд пока нет", "hint")]));
+    renderCharts();
+  } catch (reason) {
+    if (version === historyVersion) historyStatus.textContent = reason.message;
+  }
+}
+
+function changeHistory() {
+  series = null;
+  commands.replaceChildren();
+  historyStatus.textContent = "Загружаем историю…";
+  renderCharts();
+  void refreshHistory();
+}
+
+history.addEventListener("toggle", () => {
+  if (history.open) changeHistory();
+  else historyVersion += 1;
+});
+historyCamera.addEventListener("change", changeHistory);
+historyPeriod.addEventListener("change", changeHistory);
+new ResizeObserver(renderCharts).observe(temperaturePlot);
+
 function updateButtons() {
   buttons.forEach(button => { button.disabled = pending || !connected; });
 }
@@ -109,12 +178,13 @@ async function run(button) {
   if (pending) return;
   pending = true;
   snapshotVersion += 1;
+  historyVersion += 1;
   updateButtons();
   error.textContent = "";
   try {
     const result = await request(`/demo/scenarios/${button.dataset.scenario}`, "POST");
     receipt.textContent = `Модельное время ${time.format(new Date(result.model_now))} UTC · принято ${result.accepted} · аномалий ${result.anomalies}`;
-    await refresh();
+    await Promise.all([refresh(), refreshHistory()]);
   } catch (reason) {
     error.textContent = reason.message;
   } finally {
@@ -126,7 +196,7 @@ async function run(button) {
 buttons.forEach(button => button.addEventListener("click", () => run(button)));
 async function poll() {
   if (!pending) {
-    await refresh();
+    await Promise.all([refresh(), refreshHistory()]);
     updateButtons();
   }
   setTimeout(poll, 2500);

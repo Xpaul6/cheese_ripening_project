@@ -29,3 +29,4 @@ jobs:
       - run: make test-emulator
       - run: make lint
       - run: node --check emulator/control/panel.js
+      - run: node --check emulator/control/chart.js
