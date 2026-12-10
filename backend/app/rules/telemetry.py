@@ -30,19 +30,19 @@ class AlertRules:
     def advance(
         self, state: CameraRuleState, ts: datetime, *, valid_reading_arrived: bool = False
     ) -> None:
-        last_valid_at = state.last_valid_at or self.started_at
+        last_valid_at = state.last_valid_at or state.monitoring_since or self.started_at
         silence = ts - last_valid_at
         # A usable reading present exactly at the deadline takes precedence over a timeout.
         if silence > WARNING_AFTER or (silence == WARNING_AFTER and not valid_reading_arrived):
             deadline = last_valid_at + WARNING_AFTER
-            self.close(state.camera_id, "temperature", deadline)
-            self.close(state.camera_id, "humidity", deadline)
+            self.resolve(state.camera_id, "temperature", deadline)
+            self.resolve(state.camera_id, "humidity", deadline)
             state.temperature_since = state.humidity_since = None
             if (state.camera_id, "no_data") not in self.active:
                 self.open(state.camera_id, "no_data", deadline)
 
         if valid_reading_arrived:
-            self.close(state.camera_id, "no_data", ts)
+            self.resolve(state.camera_id, "no_data", ts)
 
     def apply_reading(
         self, state: CameraRuleState, reading: ReadingIn, regime: Regime | None
@@ -89,7 +89,7 @@ class AlertRules:
         since: datetime | None,
     ) -> datetime | None:
         if minimum <= value <= maximum:
-            self.close(camera_id, parameter, ts)
+            self.resolve(camera_id, parameter, ts)
             return None
 
         since = since or ts
@@ -123,8 +123,7 @@ class AlertRules:
         self.created.append(alert)
         return alert
 
-    def close(self, camera_id: int, parameter: str, ts: datetime) -> None:
+    def resolve(self, camera_id: int, parameter: str, ts: datetime) -> None:
         alert = self.active.pop((camera_id, parameter), None)
         if alert is not None:
-            alert.status = "closed"
             alert.ended_at = ts

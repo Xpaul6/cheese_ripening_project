@@ -1,7 +1,10 @@
 from alembic import context
 
 from backend.app.database import engine
-from backend.app.models import control  # noqa: F401
+from backend.app.models import (
+    batches,  # noqa: F401
+    control,  # noqa: F401
+)
 from backend.app.models.telemetry import Base
 
 

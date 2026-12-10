@@ -1,7 +1,14 @@
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, BeforeValidator, Field, FiniteFloat
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    Field,
+    FiniteFloat,
+    StringConstraints,
+)
 
 
 def parse_model_time(value: object) -> datetime:
@@ -85,6 +92,26 @@ class CameraOut(BaseModel):
     regime: RegimeOut | None = None
 
 
+CommentText = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=1000, pattern=r"^[^\x00]+$"),
+]
+
+
+class AlertCommentIn(BaseModel):
+    text: CommentText
+
+
+class AlertCloseIn(BaseModel):
+    comment: CommentText | None = None
+
+
+class AlertCommentOut(BaseModel):
+    id: int
+    text: str
+    created_at: ModelTimeOut | None
+
+
 class AlertOut(BaseModel):
     id: int
     camera_id: int
@@ -96,6 +123,9 @@ class AlertOut(BaseModel):
     value: float | None
     violated_bound: Literal["temp_min", "temp_max", "rh_min", "rh_max"] | None
     comment: str | None
+    acked_at: ModelTimeOut | None
+    closed_at: ModelTimeOut | None
+    comments: list[AlertCommentOut]
 
 
 class ReadingPointOut(BaseModel):
