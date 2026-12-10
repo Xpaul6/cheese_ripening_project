@@ -17,7 +17,12 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from ml.features import DAILY_COLUMNS
 from ml.serve.model import PredictionModel
-from ml.serve.repository import CsvOutcomesRepository, CsvRepository, SqlRepository
+from ml.serve.repository import (
+    CsvOutcomesRepository,
+    CsvRepository,
+    IncompleteHistoryError,
+    SqlRepository,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +53,7 @@ class Prediction(BaseModel):
 
 class PredictResponse(BaseModel):
     predictions: list[Prediction]
+    model_version: str
 
 
 class DemoPrediction(Prediction):
@@ -173,6 +179,8 @@ def create_app(
             raise HTTPException(422, "batch_ids содержит дубли")
         try:
             daily, now = app.state.repository.load(request.batch_ids)
+        except IncompleteHistoryError as exc:
+            raise HTTPException(409, str(exc)) from None
         except (OSError, ValueError, KeyError, SQLAlchemyError):
             logger.exception("Feature source unavailable")
             raise HTTPException(
@@ -184,7 +192,10 @@ def create_app(
         if missing:
             raise HTTPException(404, {"missing_batch_ids": missing})
         try:
-            return {"predictions": model.predict(daily, now, request.batch_ids)}
+            return {
+                "predictions": model.predict(daily, now, request.batch_ids),
+                "model_version": model.info["version"],
+            }
         except KeyError:
             raise HTTPException(404, "Нет истории партий на модельную дату") from None
         except ValueError as exc:

@@ -1,8 +1,9 @@
 COMPOSE = docker compose --env-file .env -f infra/docker-compose.yml
 PYTHON ?= python3
+ML_REFERENCE_INFO ?= ml/artifacts/local/model_info.json
 
 .DEFAULT_GOAL := help
-.PHONY: help up down logs psql reset-db seed demo-seed test test-backend test-emulator test-ml smoke-ml train-ml tune-ml serve-ml lint lint-ml fmt api-docs
+.PHONY: help up down logs psql reset-db seed demo-seed demo-ml-seed test test-backend test-emulator test-ml smoke-ml train-ml tune-ml serve-ml lint lint-ml fmt api-docs
 
 help: ## Показать список целей
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) \
@@ -34,6 +35,9 @@ seed: ## Сгенерировать 200 партий и текущий CSV-сн�
 demo-seed: ## Зарегистрировать демонстрационную партию через backend
 	$(PYTHON) -m backend.app.jobs.demo_seed
 
+demo-ml-seed: ## Создать партию с полной синтетической телеметрией для ML-интеграции
+	$(PYTHON) -m backend.app.jobs.ml_demo_seed
+
 test: ## Тесты backend, эмулятора и ML (для backend нужен PostgreSQL)
 	$(PYTHON) -m pytest backend/tests emulator/tests ml/tests
 
@@ -53,7 +57,7 @@ train-ml: ## Обучить новую версию на data/batches.csv
 	$(PYTHON) -m ml.train
 
 tune-ml: ## Подобрать параметры по CV и переобучить на прежнем split
-	$(PYTHON) -m ml.train --tune --reference-info ml/artifacts/demo/model_info.json
+	$(PYTHON) -m ml.train --tune --reference-info $(ML_REFERENCE_INFO)
 
 serve-ml: ## Запустить ML (задайте ML_MODEL_DIR и источник признаков)
 	$(PYTHON) -m uvicorn ml.serve.app:app --port 8001

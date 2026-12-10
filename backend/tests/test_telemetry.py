@@ -28,7 +28,7 @@ def reading(camera, minute, temperature, humidity=90):
 
 
 def fixture_readings(name):
-    with (FIXTURES / f"{name}.csv").open() as stream:
+    with (FIXTURES / f"{name}.csv").open(encoding="utf-8-sig") as stream:
         return [
             (
                 {

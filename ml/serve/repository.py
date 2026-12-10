@@ -1,6 +1,7 @@
 """Feature sources. Production reads PostgreSQL; CSV supports standalone demos."""
 
 import math
+import os
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -8,6 +9,10 @@ import pandas as pd
 from sqlalchemy import bindparam, create_engine, text
 
 from ml.features import validate_daily
+
+
+class IncompleteHistoryError(ValueError):
+    pass
 
 
 class CsvRepository:
@@ -72,8 +77,8 @@ class CsvOutcomesRepository:
 
 
 class SqlRepository:
-    def __init__(self, url: str):
-        self.engine = create_engine(url, pool_pre_ping=True)
+    def __init__(self, url: str, *, engine=None):
+        self.engine = engine if engine is not None else create_engine(url, pool_pre_ping=True)
         if self.engine.dialect.name != "postgresql":
             raise ValueError("ML_DATABASE_URL должен указывать на PostgreSQL")
 
@@ -89,6 +94,7 @@ class SqlRepository:
                 query = text("""
                     SELECT f.batch_id, f.date, f.age_days, f.hours_out_temp,
                            f.hours_out_rh, f.max_deviation, f.crit_alerts, f.mass_loss_pct,
+                           f.observed_minutes, f.expected_minutes,
                            b.started_at, b.initial_mass, b.milk_fat, b.milk_protein,
                            b.milk_acidity, c.period_no
                     FROM batch_daily_features f
@@ -111,6 +117,17 @@ class SqlRepository:
                         "as_of": now.date(),
                     },
                 )
+                if (
+                    not data.empty
+                    and (
+                        (data.expected_minutes <= 0)
+                        | (
+                            data.observed_minutes / data.expected_minutes
+                            < float(os.getenv("ML_MIN_COVERAGE", "0.95"))
+                        )
+                    ).any()
+                ):
+                    raise IncompleteHistoryError("Недостаточно пригодной телеметрии для прогноза")
         return data, now
 
     def close(self):

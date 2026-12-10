@@ -136,6 +136,13 @@
       </form>
       <section id="batch-content" hidden>
         <dl class="batch-stats" id="batch-stats"></dl>
+        <section class="batch-prediction" aria-labelledby="batch-prediction-title">
+          <h3 id="batch-prediction-title">Прогноз готовности и риска</h3>
+          <p class="hint" id="batch-prediction-status" role="status"></p>
+          <dl class="batch-stats" id="batch-prediction-stats"></dl>
+          <ul class="alerts prediction-factors" id="batch-prediction-factors"></ul>
+          <p class="hint">Прогноз обновляется автоматически по модельным суткам. Модель обучена на синтетических данных.</p>
+        </section>
         <label>История условий <select id="batch-stays"></select></label>
         <div class="charts">
           <section><h3>Температура, °C</h3><canvas id="batch-temperature" role="img" aria-label="Температура партии"></canvas></section>
