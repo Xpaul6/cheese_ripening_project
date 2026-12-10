@@ -1,0 +1,11 @@
+fastapi>=0.115,<1
+joblib>=1.4,<2
+lightgbm>=4.6,<5
+numpy>=2,<3
+pandas>=2.2,<4
+psycopg[binary]>=3.2,<4
+python-dotenv>=1,<2
+scikit-learn>=1.6,<2
+shap>=0.48,<1
+sqlalchemy>=2,<2.1
+uvicorn>=0.34,<1

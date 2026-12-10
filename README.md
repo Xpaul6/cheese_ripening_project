@@ -63,6 +63,18 @@ make demo-seed
 `POSTGRES_PORT`, `DATABASE_URL`, `BACKEND_URL`, `EMULATOR_URL` в `.env`
 и подставьте порты сервисов в команды Uvicorn.
 
+## Демонстрация ML
+
+ML можно запустить без PostgreSQL: генерация 200 партий → обучение → HTTP-прогноз
+с SHAP-объяснениями и страницей сравнения с итогом синтетики. Команды для
+PowerShell и Linux — в [ml/README.md](ml/README.md).
+`make seed` создаёт CSV после установки ML-зависимостей, `make train-ml`
+обучает модель, `make tune-ml` подбирает параметры с разделением по партиям.
+`make test-ml` и `make smoke-ml` проверяют модуль без БД. Цели `test`, `lint`
+и `fmt` включают ML; для полного `make test` установите также
+`python -m pip install -r ml/requirements-dev.txt`.
+Подключение SQL требует суточной витрины признаков на стороне backend.
+
 ## Демонстрация телеметрии
 
 [Последовательность показа](emulator/README.md) описывает все обязательные
