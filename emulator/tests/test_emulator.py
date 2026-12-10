@@ -11,6 +11,21 @@ from emulator.scenarios import SETTINGS, Scenario, make_batch
 START = datetime(2026, 12, 9, 10, tzinfo=UTC)
 
 
+DEMO_CAMERAS = [
+    {
+        "id": 2,
+        "temperature": 17.5,
+        "humidity": 90,
+        "regime": {"camera_id": 2, "temp_min": 14, "temp_max": 16, "rh_min": 88, "rh_max": 92},
+    }
+]
+
+
+@pytest.fixture(autouse=True)
+def disable_automatic_telemetry(monkeypatch):
+    monkeypatch.setenv("EMULATOR_AUTO_START", "0")
+
+
 @pytest.mark.parametrize("scenario", list(Scenario))
 def test_batch_matches_ingest_contract(scenario):
     cooling = (lambda minute: 17.5 - minute * 0.3) if scenario == Scenario.RESTORE_COOLING else None
@@ -45,6 +60,10 @@ def test_scenario_restarts_from_backend_clock():
     payloads = []
 
     def backend(request):
+        if request.url.path == "/api/v1/cameras":
+            return httpx.Response(200, json=DEMO_CAMERAS)
+        if request.url.path == "/api/v1/settings/regimes":
+            return httpx.Response(200, json=[camera["regime"] for camera in DEMO_CAMERAS])
         if request.method == "GET":
             latest = payloads[-1]["model_now"] if payloads else START.isoformat()
             return httpx.Response(200, json={"model_now": latest})
@@ -85,6 +104,10 @@ def test_recovery_requires_acknowledged_cooling_and_uses_it_after_restart():
     cooling_rows = []
 
     def backend(request):
+        if request.url.path == "/api/v1/cameras":
+            return httpx.Response(200, json=DEMO_CAMERAS)
+        if request.url.path == "/api/v1/settings/regimes":
+            return httpx.Response(200, json=[camera["regime"] for camera in DEMO_CAMERAS])
         match request.url.path:
             case "/api/v1/model-clock":
                 return httpx.Response(200, json={"model_now": START.isoformat()})
@@ -97,17 +120,6 @@ def test_recovery_requires_acknowledged_cooling_and_uses_it_after_restart():
                             "id": 12,
                             "issued_delivered": acknowledged,
                             "issued_at": START.isoformat(),
-                        }
-                    ],
-                )
-            case "/api/v1/cameras":
-                return httpx.Response(
-                    200,
-                    json=[
-                        {
-                            "id": 2,
-                            "temperature": 17.5,
-                            "regime": {"temp_max": 16},
                         }
                     ],
                 )
@@ -129,9 +141,14 @@ def test_recovery_requires_acknowledged_cooling_and_uses_it_after_restart():
         client.portal.call(mock.aclose)
 
 
-def test_late_command_event_does_not_override_release():
+@pytest.mark.parametrize("release_delay", [0, 3])
+def test_late_command_event_does_not_override_release(release_delay):
     issued = {"command_id": 12, "type": "cool", "enabled": True, "ts": START.isoformat()}
-    released = {**issued, "enabled": False, "ts": (START + timedelta(minutes=3)).isoformat()}
+    released = {
+        **issued,
+        "enabled": False,
+        "ts": (START + timedelta(minutes=release_delay)).isoformat(),
+    }
 
     with TestClient(app) as client:
         path = "/emu/2/command"
@@ -150,6 +167,10 @@ def test_first_batch_after_database_reset_discards_old_command_order():
     }
 
     def backend(request):
+        if request.url.path == "/api/v1/cameras":
+            return httpx.Response(200, json=DEMO_CAMERAS)
+        if request.url.path == "/api/v1/settings/regimes":
+            return httpx.Response(200, json=[camera["regime"] for camera in DEMO_CAMERAS])
         if request.method == "GET":
             return httpx.Response(200, json={"model_now": None})
         return httpx.Response(202, json={})
@@ -188,3 +209,84 @@ def test_all_period_starts_at_first_persisted_sample_even_if_inserted_late():
         app.state.backend = mock
         assert client.get("/demo/cameras/2?period=all").status_code == 200
         client.portal.call(mock.aclose)
+
+
+def test_alert_actions_forward_payload_and_conflict():
+    def backend(request):
+        assert request.method == "POST"
+        assert request.url.path.startswith("/api/v1/alerts/12/")
+        if request.url.path.endswith("/comments"):
+            assert json.loads(request.content) == {"text": "Проверено"}
+            return httpx.Response(201, json={"id": 12, "comment": "Проверено"})
+        return httpx.Response(409, json={"detail": "Оповещение уже закрыто"})
+
+    with TestClient(app) as client:
+        mock = httpx.AsyncClient(base_url="http://backend", transport=httpx.MockTransport(backend))
+        app.state.backend = mock
+        response = client.post("/demo/alerts/12/comments", json={"text": "Проверено"})
+        assert response.status_code == 200
+        assert response.json()["comment"] == "Проверено"
+        response = client.post("/demo/alerts/12/ack")
+        assert response.status_code == 409
+        assert response.json()["detail"] == "Оповещение уже закрыто"
+        client.portal.call(mock.aclose)
+
+
+@pytest.mark.parametrize(
+    ("type_", "temperature", "humidity", "index", "values"),
+    [
+        ("cool", 17.5, 90, "temperature", [16.85, 16.2, 15.55]),
+        ("heat", 12, 90, "temperature", [12.65, 13.3, 13.95]),
+        ("humidify", 15, 85, "humidity", [86, 87, 88]),
+        ("dehumidify", 15, 95, "humidity", [94, 93, 92]),
+    ],
+)
+def test_autonomous_equipment_moves_reading_towards_regime(
+    type_, temperature, humidity, index, values
+):
+    from emulator.autonomous import make_live_batch
+
+    camera = {
+        "id": 2,
+        "temperature": temperature,
+        "humidity": humidity,
+        "regime": {"temp_min": 14, "temp_max": 16, "rh_min": 88, "rh_max": 92},
+    }
+    batch = make_live_batch(START, 3, [camera], {2: {type_}}, Scenario.NORMAL)
+    assert [row[index] for row in batch["readings"]] == values
+
+
+def test_bad_sensor_sample_preserves_existing_cooling_failure():
+    sent = []
+    calls = []
+
+    def backend(request):
+        match request.url.path:
+            case "/api/v1/model-clock":
+                return httpx.Response(200, json={"model_now": START.isoformat()})
+            case "/api/v1/cameras":
+                return httpx.Response(200, json=DEMO_CAMERAS)
+            case "/api/v1/settings/regimes":
+                return httpx.Response(200, json=[item["regime"] for item in DEMO_CAMERAS])
+            case "/api/v1/cameras/2/commands":
+                calls.append(request.url.params["actuator_state"])
+                # Backend release is pending, while the emulator still has the enable event.
+                return httpx.Response(200, json=[{"type": "cool", "released_delivered": False}])
+            case "/api/v1/ingest":
+                batch = json.loads(request.content)
+                sent.append(
+                    [row["temperature"] for row in batch["readings"] if row["camera_id"] == 2]
+                )
+                return httpx.Response(202, json={"model_now": batch["model_now"]})
+        raise AssertionError(request.url)
+
+    with TestClient(app) as client:
+        mock = httpx.AsyncClient(base_url="http://backend", transport=httpx.MockTransport(backend))
+        app.state.backend = mock
+        assert client.post("/demo/scenarios/cooling_failure").status_code == 200
+        assert client.post("/demo/scenarios/bad_reading").status_code == 200
+        assert app.state.telemetry.fault == Scenario.COOLING_FAILURE
+        client.portal.call(mock.aclose)
+
+    assert sent[-1] == [17.5, 85, 17.5]
+    assert calls == ["true"]

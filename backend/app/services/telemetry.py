@@ -80,6 +80,9 @@ def ingest(session: Session, batch: IngestRequest) -> IngestResponse:
     session.add_all(rules.created)
     session.add_all(control.created)
     clock.model_now = through
+    if clock.last_batch_model_now is None or batch.model_now > clock.last_batch_model_now:
+        clock.last_batch_model_now = batch.model_now
+        clock.last_batch_received_at = datetime.now(UTC)
 
     return IngestResponse(
         accepted=accepted,

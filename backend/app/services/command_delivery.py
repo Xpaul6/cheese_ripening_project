@@ -17,7 +17,8 @@ def dispatch_pending(sessions: sessionmaker) -> None:
     base_url = os.getenv("EMULATOR_URL", "http://127.0.0.1:8002")
     with sessions.begin() as session:
         if not session.scalar(
-            text("SELECT pg_try_advisory_xact_lock(:key)"), {"key": DELIVERY_LOCK}
+            text("SELECT pg_try_advisory_xact_lock(:key, hashtext(current_schema()))"),
+            {"key": DELIVERY_LOCK},
         ):
             return
 

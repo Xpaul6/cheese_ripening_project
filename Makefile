@@ -2,7 +2,7 @@ COMPOSE = docker compose --env-file .env -f infra/docker-compose.yml
 PYTHON ?= python3
 
 .DEFAULT_GOAL := help
-.PHONY: help up down logs psql reset-db seed test test-backend test-emulator test-ml smoke-ml train-ml tune-ml serve-ml lint lint-ml fmt api-docs
+.PHONY: help up down logs psql reset-db seed demo-seed test test-backend test-emulator test-ml smoke-ml train-ml tune-ml serve-ml lint lint-ml fmt api-docs
 
 help: ## Показать список целей
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) \
@@ -12,7 +12,7 @@ help: ## Показать список целей
 	@test -f .env || { cp .env.example .env && echo "Создан .env из .env.example"; }
 
 up: .env ## Поднять PostgreSQL
-	$(COMPOSE) up -d db
+	$(COMPOSE) up -d --wait db
 	@echo "PostgreSQL: localhost:$$(grep -E '^POSTGRES_PORT=' .env | cut -d= -f2 || echo 5432)"
 
 down: .env ## Остановить контейнеры (данные сохраняются)
@@ -26,10 +26,13 @@ psql: .env ## Открыть psql внутри контейнера
 
 reset-db: .env ## Удалить volume с данными и поднять БД заново
 	$(COMPOSE) down -v
-	$(COMPOSE) up -d db
+	$(COMPOSE) up -d --wait db
 
 seed: ## Сгенерировать 200 партий и текущий CSV-снимок для ML
 	$(PYTHON) -m emulator.generator
+
+demo-seed: ## Зарегистрировать демонстрационную партию через backend
+	$(PYTHON) -m backend.app.jobs.demo_seed
 
 test: ## Тесты backend, эмулятора и ML (для backend нужен PostgreSQL)
 	$(PYTHON) -m pytest backend/tests emulator/tests ml/tests

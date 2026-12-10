@@ -387,6 +387,12 @@ paths:
           schema:
             type: boolean
             default: false
+        - name: actuator_state
+          in: query
+          description: Только последняя подтверждённая выдача каждого типа. Учитывается доставка снятия.
+          schema:
+            type: boolean
+            default: false
         - name: limit
           in: query
           schema:
@@ -422,7 +428,6 @@ paths:
           schema:
             type: integer
             minimum: 1
-            maximum: 3
       requestBody:
         required: true
         content:
@@ -476,6 +481,10 @@ paths:
                 $ref: "#/components/schemas/BatchDetails"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          description: Невалидные поля партии
 
   /api/v1/batches/{batch_id}:
     get:
@@ -529,6 +538,7 @@ paths:
       tags: [alerts]
       operationId: listAlerts
       summary: Журнал оповещений (FR-10)
+      description: Статус работы оператора и окончание отклонения отражаются отдельно.
       parameters:
         - name: status
           in: query
@@ -549,6 +559,13 @@ paths:
           schema:
             type: string
             format: date-time
+        - name: limit
+          in: query
+          description: Максимальное число записей. По умолчанию выдаются все записи.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
       responses:
         "200":
           description: Список оповещений, новые первыми
@@ -564,6 +581,7 @@ paths:
       tags: [alerts]
       operationId: ackAlert
       summary: Принять оповещение в работу (FR-10)
+      description: Повторное принятие оповещения в работе сохраняет исходное время принятия.
       parameters:
         - $ref: "#/components/parameters/AlertId"
       responses:
@@ -583,6 +601,7 @@ paths:
       tags: [alerts]
       operationId: closeAlert
       summary: Закрыть оповещение (FR-10)
+      description: Допускается из статуса new или acked. Окончание отклонения фиксируется телеметрией.
       parameters:
         - $ref: "#/components/parameters/AlertId"
       requestBody:
@@ -593,7 +612,9 @@ paths:
               properties:
                 comment:
                   type: string
+                  minLength: 1
                   maxLength: 1000
+                  pattern: '^[^\x00]+$'
       responses:
         "200":
           description: Оповещение закрыто
@@ -605,12 +626,15 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "422":
+          description: Невалидный текст комментария
 
   /api/v1/alerts/{alert_id}/comments:
     post:
       tags: [alerts]
       operationId: addAlertComment
       summary: Добавить комментарий к оповещению (FR-10)
+      description: Добавляет запись в журнал комментариев, включая закрытые оповещения.
       parameters:
         - $ref: "#/components/parameters/AlertId"
       requestBody:
@@ -625,6 +649,7 @@ paths:
                   type: string
                   minLength: 1
                   maxLength: 1000
+                  pattern: '^[^\x00]+$'
       responses:
         "201":
           description: Комментарий добавлен
@@ -634,6 +659,8 @@ paths:
                 $ref: "#/components/schemas/Alert"
         "404":
           $ref: "#/components/responses/NotFound"
+        "422":
+          description: Невалидный текст комментария
 
   /api/v1/tasks:
     get:
@@ -737,7 +764,7 @@ paths:
 
         Backend отправляет `retry: 3000`. Клиент переподключается автоматически
         через `EventSource`. При первом подключении клиент получает `event: snapshot`
-        с текущим состоянием камер.
+        с текущим состоянием камер и последними 12 оповещениями.
       responses:
         "200":
           description: Поток событий
@@ -745,6 +772,77 @@ paths:
             text/event-stream:
               schema:
                 type: string
+
+  /api/v1/settings/cameras:
+    get:
+      tags: [settings]
+      operationId: listCameraSettings
+      summary: Список камер, включая отключённые
+      responses:
+        "200":
+          description: Настройки камер
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/CameraSetting"
+    post:
+      tags: [settings]
+      operationId: createCamera
+      summary: Добавить камеру и её начальный режим
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/RegimeUpdate"
+                - type: object
+                  required: [name, period_no]
+                  properties:
+                    name:
+                      type: string
+                      minLength: 1
+                      maxLength: 80
+                    period_no:
+                      type: integer
+                      minimum: 1
+                      maximum: 3
+      responses:
+        "201":
+          description: Камера создана
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CameraSetting"
+
+  /api/v1/settings/cameras/{camera_id}/active:
+    put:
+      tags: [settings]
+      operationId: setCameraActive
+      summary: Включить или отключить камеру
+      parameters:
+        - $ref: "#/components/parameters/CameraId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [active]
+              properties:
+                active:
+                  type: boolean
+      responses:
+        "200":
+          description: Состояние камеры сохранено
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CameraSetting"
+        "404":
+          $ref: "#/components/responses/NotFound"
 
   /api/v1/settings/regimes:
     get:
@@ -767,7 +865,7 @@ paths:
       operationId: updateRegime
       summary: Изменить границы режима камеры (FR-04, NFR-05)
       description: |
-        Изменение границ создаёт новую версию режима с `valid_from = model_now`.
+        Изменение границ вступает в силу после последней принятой модельной метки.
         Прошлые показания продолжают сверяться со старой версией.
       parameters:
         - $ref: "#/components/parameters/CameraId"
@@ -1006,14 +1104,31 @@ components:
           type: string
           format: date-time
 
+    CameraSetting:
+      type: object
+      required: [id, name, period_no, active]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        period_no:
+          type: integer
+        active:
+          type: boolean
+
     RegimeUpdate:
       type: object
       required: [temp_min, temp_max, rh_min, rh_max]
       properties:
         temp_min:
           type: number
+          minimum: -10
+          maximum: 40
         temp_max:
           type: number
+          minimum: -10
+          maximum: 40
         rh_min:
           type: number
           minimum: 0
@@ -1049,12 +1164,18 @@ components:
 
     BatchCreate:
       type: object
-      required: [number, cheese_type, started_at, camera_id, initial_mass]
+      required: [number, cheese_type, started_at, camera_id, initial_mass, milk_fat, milk_protein, milk_acidity]
       properties:
         number:
           type: string
+          minLength: 1
+          maxLength: 120
+          pattern: '^[^\x00]+$'
         cheese_type:
           type: string
+          minLength: 1
+          maxLength: 120
+          pattern: '^[^\x00]+$'
           examples: ["Голландский"]
         started_at:
           type: string
@@ -1063,15 +1184,21 @@ components:
           type: integer
         initial_mass:
           type: number
+          exclusiveMinimum: 0
           description: Масса при закладке, кг
         milk_fat:
           type: number
+          minimum: 0
+          maximum: 100
           description: Жир молока, %
         milk_protein:
           type: number
+          minimum: 0
+          maximum: 100
           description: Белок молока, %
         milk_acidity:
           type: number
+          minimum: 0
           description: Кислотность молока, °Т
 
     BatchDetails:
@@ -1080,6 +1207,8 @@ components:
         - type: object
           required: [initial_mass, time_out_of_regime_minutes, movements]
           properties:
+            cheese_type:
+              type: string
             initial_mass:
               type: number
             milk_fat:
@@ -1090,10 +1219,10 @@ components:
               type: [number, "null"]
             aging_period:
               type: integer
-              description: Номер периода созревания (1–3) по возрасту.
+              description: Первый период до 16 суток, второй с 16 до 46, третий с 46 суток.
             time_out_of_regime_minutes:
               type: integer
-              description: Суммарное время вне диапазона за всё созревание.
+              description: Число модельных минут с пригодным показанием вне действующего режима по всем камерам выдержки.
             mass_loss_pct:
               type: [number, "null"]
               description: Потери массы в % от массы при закладке (FR-15).
@@ -1101,6 +1230,22 @@ components:
               type: array
               items:
                 $ref: "#/components/schemas/BatchMovement"
+            history:
+              type: array
+              items:
+                allOf:
+                  - $ref: "#/components/schemas/ReadingsSeries"
+                  - type: object
+                    required: [from, to, step]
+                    properties:
+                      from:
+                        type: string
+                        format: date-time
+                      to:
+                        type: string
+                        format: date-time
+                      step:
+                        type: integer
             mass_checks:
               type: array
               items:
@@ -1171,6 +1316,7 @@ components:
         ended_at:
           type: [string, "null"]
           format: date-time
+          description: Модельное время окончания отклонения. null, пока отклонение продолжается.
         status:
           $ref: "#/components/schemas/AlertStatus"
         value:
@@ -1181,6 +1327,31 @@ components:
           enum: [temp_min, temp_max, rh_min, rh_max, null]
         comment:
           type: [string, "null"]
+          description: Последний сохранённый комментарий.
+        acked_at:
+          type: [string, "null"]
+          format: date-time
+        closed_at:
+          type: [string, "null"]
+          format: date-time
+          description: Модельное время закрытия оператором.
+        comments:
+          type: array
+          items:
+            $ref: "#/components/schemas/AlertComment"
+
+    AlertComment:
+      type: object
+      required: [id, text, created_at]
+      properties:
+        id:
+          type: integer
+        text:
+          type: string
+        created_at:
+          type: [string, "null"]
+          format: date-time
+          description: Модельное время записи. Для перенесённых старых комментариев может быть null.
 
     CareTask:
       type: object
