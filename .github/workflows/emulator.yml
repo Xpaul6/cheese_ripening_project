@@ -28,7 +28,3 @@ jobs:
       - run: python -m pip install -r emulator/requirements-dev.txt
       - run: make test-emulator
       - run: make lint
-      - run: node --check emulator/control/panel.js
-      - run: node --check emulator/control/chart.js
-      - run: node --check emulator/control/batches.js
-      - run: node --check emulator/control/settings.js

@@ -24,7 +24,7 @@
 | Эмулятор датчиков | Python, FastAPI, httpx | [`emulator/README.md`](emulator/README.md) |
 | Backend API | Python, FastAPI, SQLAlchemy, PostgreSQL | [`backend/README.md`](backend/README.md) |
 | ML-сервис | Python, FastAPI, LightGBM, SHAP | [`ml/README.md`](ml/README.md) |
-| Frontend | не выбран | [`frontend/README.md`](frontend/README.md) |
+| Frontend | HTML, CSS, ES modules, FastAPI gateway | [`frontend/README.md`](frontend/README.md) |
 | Инфраструктура | Docker Compose, PostgreSQL 16 | [`infra/README.md`](infra/README.md) |
 
 ## Быстрый старт
@@ -44,7 +44,7 @@ alembic -c backend/alembic.ini upgrade head
 uvicorn backend.app.main:app --port 8000
 ```
 
-Во втором терминале запустите эмулятор и панель:
+Во втором терминале запустите эмулятор:
 
 ```bash
 source .venv/bin/activate
@@ -58,7 +58,10 @@ source .venv/bin/activate
 make demo-seed
 ```
 
-Откройте `http://localhost:8002/`. Эмулятор начнёт отправлять показания
+В отдельном терминале установите `python -m pip install -r frontend/requirements-dev.txt`
+и запустите `make serve-frontend`. Откройте **http://localhost:8003/**.
+Интерфейс и порядок проверки описаны в [frontend/README.md](frontend/README.md).
+Эмулятор начнёт отправлять показания
 автоматически. При нестандартных портах укажите соответствующие
 `POSTGRES_PORT`, `DATABASE_URL`, `BACKEND_URL`, `EMULATOR_URL` в `.env`
 и подставьте порты сервисов в команды Uvicorn.
