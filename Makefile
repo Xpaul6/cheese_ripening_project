@@ -3,7 +3,7 @@ PYTHON ?= python3
 ML_REFERENCE_INFO ?= ml/artifacts/local/model_info.json
 
 .DEFAULT_GOAL := help
-.PHONY: help up down logs psql reset-db seed demo-seed demo-ml-seed test test-backend test-emulator test-ml smoke-ml train-ml train-ml-advanced tune-ml serve-ml lint lint-ml fmt api-docs
+.PHONY: help up up-db build down logs ps psql reset-db seed demo-seed demo-seed-docker demo-ml-seed test test-backend test-emulator test-ml smoke-ml train-ml tune-ml serve-ml lint lint-ml fmt api-docs
 
 help: ## Показать список целей
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) \
@@ -12,28 +12,43 @@ help: ## Показать список целей
 .env:
 	@test -f .env || { cp .env.example .env && echo "Создан .env из .env.example"; }
 
-up: .env ## Поднять PostgreSQL
+up: .env ## Поднять весь стек: БД, backend, ML и эмулятор
+	$(COMPOSE) up -d --build --wait --wait-timeout 600
+	@echo "Панель камер:  http://localhost:$$(grep -E '^EMULATOR_PORT=' .env | cut -d= -f2 || echo 8002)/"
+	@echo "Backend API:   http://localhost:$$(grep -E '^BACKEND_PORT=' .env | cut -d= -f2 || echo 8000)/docs"
+	@echo "ML-сервис:     http://localhost:$$(grep -E '^ML_PORT=' .env | cut -d= -f2 || echo 8001)/"
+
+up-db: .env ## Поднять только PostgreSQL (запуск сервисов с хоста)
 	$(COMPOSE) up -d --wait db
 	@echo "PostgreSQL: localhost:$$(grep -E '^POSTGRES_PORT=' .env | cut -d= -f2 || echo 5432)"
+
+build: .env ## Пересобрать образы без запуска
+	$(COMPOSE) build
 
 down: .env ## Остановить контейнеры (данные сохраняются)
 	$(COMPOSE) down
 
-logs: .env ## Логи БД
-	$(COMPOSE) logs -f db
+logs: .env ## Логи всех сервисов
+	$(COMPOSE) logs -f --tail=100
+
+ps: .env ## Состояние сервисов
+	$(COMPOSE) ps
 
 psql: .env ## Открыть psql внутри контейнера
 	$(COMPOSE) exec db sh -c 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
 
-reset-db: .env ## Удалить volume с данными и поднять БД заново
+reset-db: .env ## Удалить volume с данными и поднять стек заново
 	$(COMPOSE) down -v
-	$(COMPOSE) up -d --wait db
+	$(COMPOSE) up -d --build --wait --wait-timeout 600
 
 seed: ## Сгенерировать 200 партий и текущий CSV-снимок для ML
 	$(PYTHON) -m emulator.generator
 
-demo-seed: ## Зарегистрировать демонстрационную партию через backend
+demo-seed: ## Зарегистрировать демонстрационную партию через backend (с хоста)
 	$(PYTHON) -m backend.app.jobs.demo_seed
+
+demo-seed-docker: .env ## То же, но внутри запущенного контейнера backend
+	$(COMPOSE) exec -T backend python -m backend.app.jobs.demo_seed
 
 demo-ml-seed: ## Создать партию с полной синтетической телеметрией для ML-интеграции
 	$(PYTHON) -m backend.app.jobs.ml_demo_seed
