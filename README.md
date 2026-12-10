@@ -29,39 +29,42 @@
 
 ## Быстрый старт
 
-Из чистого checkout понадобятся Docker Compose, Python 3.12 и три терминала,
-открытые в корне репозитория.
-
-В первом терминале подготовьте окружение и запустите backend:
+Нужен только Docker Compose: весь стек собирается и запускается одной командой.
 
 ```bash
-cp .env.example .env
+cp .env.example .env      # один раз
+make up                   # или: docker compose -f infra/docker-compose.yml up --build
+```
+
+`make up` собирает образы, применяет миграции и ждёт готовности сервисов.
+Первый запуск ML занимает 1–2 минуты: сервис генерирует синтетику и обучает
+модель, дальше использует её из volume.
+
+| Сервис | Адрес |
+|--------|-------|
+| Панель камер (эмулятор + UI) | `http://localhost:8002/` |
+| Backend API / Swagger | `http://localhost:8000/docs` |
+| ML-сервис (демо-страница) | `http://localhost:8001/` |
+| PostgreSQL | `localhost:5432` |
+
+Полезные команды: `make ps`, `make logs`, `make down`, `make reset-db`,
+`make demo-seed-docker` (регистрирует демонстрационную партию).
+
+### Запуск с хоста
+
+Для отладки сервисы можно запускать вне Docker. Поднимите только БД
+(`make up-db`), создайте окружение и запустите нужный сервис:
+
+```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r backend/requirements-dev.txt -r emulator/requirements-dev.txt
-make up
 alembic -c backend/alembic.ini upgrade head
 uvicorn backend.app.main:app --port 8000
 ```
 
-Во втором терминале запустите эмулятор и панель:
-
-```bash
-source .venv/bin/activate
-uvicorn emulator.emulator:app --port 8002
-```
-
-В третьем терминале зарегистрируйте демонстрационную партию:
-
-```bash
-source .venv/bin/activate
-make demo-seed
-```
-
-Откройте `http://localhost:8002/`. Эмулятор начнёт отправлять показания
-автоматически. При нестандартных портах укажите соответствующие
-`POSTGRES_PORT`, `DATABASE_URL`, `BACKEND_URL`, `EMULATOR_URL` в `.env`
-и подставьте порты сервисов в команды Uvicorn.
+Во втором терминале — эмулятор: `uvicorn emulator.emulator:app --port 8002`.
+В третьем — демо-партия: `make demo-seed`. Откройте `http://localhost:8002/`.
 
 ## Демонстрация ML
 
