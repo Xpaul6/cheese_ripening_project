@@ -38,8 +38,8 @@ demo-seed: ## Зарегистрировать демонстрационную 
 demo-ml-seed: ## Создать партию с полной синтетической телеметрией для ML-интеграции
 	$(PYTHON) -m backend.app.jobs.ml_demo_seed
 
-test: ## Тесты backend, эмулятора и ML (для backend нужен PostgreSQL)
-	$(PYTHON) -m pytest backend/tests emulator/tests ml/tests
+test: ## Тесты backend, эмулятора, frontend и ML (backend требует PostgreSQL)
+	$(PYTHON) -m pytest backend/tests emulator/tests ml/tests frontend/tests
 
 test-backend: ## Интеграционные тесты backend
 	$(PYTHON) -m pytest backend/tests
@@ -68,11 +68,11 @@ serve-ml: ## Запустить ML (задайте ML_MODEL_DIR и источн�
 lint-ml: ## Линт ML и офлайн-генератора
 	$(PYTHON) -m ruff check ml emulator/generator.py
 
-lint: ## Проверить код backend, эмулятора и ML
-	$(PYTHON) -m ruff check backend emulator ml
+lint: ## Проверить код backend, эмулятора, frontend и ML
+	$(PYTHON) -m ruff check backend emulator ml frontend
 
-fmt: ## Отформатировать код backend, эмулятора и ML
-	$(PYTHON) -m ruff format backend emulator ml
+fmt: ## Отформатировать код backend, эмулятора, frontend и ML
+	$(PYTHON) -m ruff format backend emulator ml frontend
 
 api-docs: ## Проверить, что openapi.yaml — валидный YAML
 	@if $(PYTHON) -c "import yaml" 2>/dev/null; then \
@@ -82,3 +82,15 @@ api-docs: ## Проверить, что openapi.yaml — валидный YAML
 	else \
 		echo "Нужен pyyaml (pip install pyyaml) или ruby"; exit 1; \
 	fi
+
+.PHONY: serve-frontend test-frontend check-frontend
+serve-frontend: ## Запустить дашборд на порту 8003
+	$(PYTHON) -m uvicorn frontend.app:app --port 8003
+
+test-frontend: ## Проверить шлюз frontend без БД
+	$(PYTHON) -m pytest frontend/tests
+
+check-frontend: ## Проверить статические модули frontend и Python
+	node --check frontend/public/app.js
+	node --check frontend/public/chart.js
+	$(PYTHON) -m ruff check frontend
