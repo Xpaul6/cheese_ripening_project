@@ -46,7 +46,7 @@ def client(db_sessions, monkeypatch):
     with db_sessions.begin() as session:
         session.execute(
             text(
-                "TRUNCATE batch_movements, batches, alert_comments, commands, alerts, readings, camera_rule_state RESTART IDENTITY"
+                "TRUNCATE mass_checks, predictions, prediction_state, batch_daily_features, batch_movements, batches, alert_comments, commands, alerts, readings, camera_rule_state RESTART IDENTITY"
             )
         )
         session.execute(
@@ -63,6 +63,7 @@ def client(db_sessions, monkeypatch):
         session.execute(text("UPDATE cameras SET active = true"))
         session.add_all(CameraRuleState(camera_id=camera_id) for camera_id in (1, 2, 3))
     monkeypatch.setenv("TELEMETRY_WATCHDOG", "0")
+    monkeypatch.setenv("ML_SCHEDULER", "0")
     monkeypatch.setattr(batches, "Session", db_sessions)
     monkeypatch.setattr(alerts, "Session", db_sessions)
     monkeypatch.setattr(settings, "Session", db_sessions)

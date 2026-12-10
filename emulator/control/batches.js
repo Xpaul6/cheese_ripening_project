@@ -12,6 +12,9 @@ const stays = document.querySelector("#batch-stays");
 const temperature = document.querySelector("#batch-temperature");
 const humidity = document.querySelector("#batch-humidity");
 const alerts = document.querySelector("#batch-alerts");
+const predictionStatus = document.querySelector("#batch-prediction-status");
+const predictionStats = document.querySelector("#batch-prediction-stats");
+const predictionFactors = document.querySelector("#batch-prediction-factors");
 const date = new Intl.DateTimeFormat("ru-RU", {
   timeZone: "UTC", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit",
 });
@@ -20,6 +23,39 @@ let viewVersion = 0;
 let listVersion = 0;
 let latestList = "";
 let modelNow = null;
+let refreshing = false;
+const readyDate = new Intl.DateTimeFormat("ru-RU", {
+  timeZone: "UTC", day: "numeric", month: "long", year: "numeric",
+});
+
+function renderPrediction(data) {
+  const prediction = data.prediction;
+  predictionStatus.textContent = data.prediction_message || "Ожидается автоматический расчёт.";
+  if (prediction && data.prediction_status !== "ready") {
+    predictionStatus.textContent += " Показан последний сохранённый прогноз.";
+  }
+  predictionStatus.className = data.prediction_status === "error" || data.prediction_status === "stale" ? "prediction-warning" : "hint";
+  predictionStats.replaceChildren();
+  predictionFactors.replaceChildren();
+  if (!prediction) return;
+  const riskNames = { low: "Низкий", medium: "Средний", high: "Высокий" };
+  const fields = [
+    ["Ожидаемая готовность", readyDate.format(new Date(`${prediction.ready_date}T00:00:00Z`))],
+    ["Осталось", `${prediction.days_left} сут.`],
+    ["Риск брака", riskNames[prediction.risk_level]],
+    ["Расчёт на", `${date.format(new Date(prediction.computed_at))} UTC`],
+  ];
+  for (const [name, value] of fields) {
+    const item = label("div", "");
+    item.append(label("dt", name), label("dd", value));
+    predictionStats.append(item);
+  }
+  for (const factor of prediction.top_factors) {
+    const value = Number.isFinite(factor.value) ? ` · ${factor.value.toLocaleString("ru-RU", { maximumFractionDigits: 1 })} ${factor.unit || ""}` : "";
+    const direction = factor.impact > 0 ? "повышает риск" : factor.impact < 0 ? "снижает риск" : "без влияния";
+    predictionFactors.append(label("li", `${factor.label || factor.feature}${value} · ${direction}`));
+  }
+}
 
 function label(tag, text) {
   const item = document.createElement(tag);
@@ -76,6 +112,7 @@ function renderHistory() {
 }
 
 function renderBatch(data) {
+  const selected = batch?.id === data.id ? stays.value : null;
   batch = data;
   title.textContent = `Партия ${data.number}`;
   content.hidden = false;
@@ -100,17 +137,20 @@ function renderBatch(data) {
     option.value = index;
     return option;
   }));
-  stays.selectedIndex = data.history.length - 1;
+  stays.selectedIndex = selected !== null && Number(selected) < data.history.length
+    ? Number(selected) : data.history.length - 1;
   alerts.replaceChildren(...(data.alerts.length ? data.alerts.map(item => {
     const parameters = { temperature: "Температура", humidity: "Влажность", no_data: "Нет данных" };
     const severity = item.level === "critical" ? "критическое" : "предупреждение";
     return label("li", `${date.format(new Date(item.started_at))} UTC · камера ${item.camera_id} · ${parameters[item.parameter]} · ${severity}`);
   }) : [label("li", "Оповещений пока нет")]));
   renderHistory();
+  renderPrediction(data);
 }
 
 async function openBatch(id) {
   const version = ++viewVersion;
+  batch = null;
   content.hidden = true;
   form.hidden = true;
   title.textContent = "Карточка партии";
@@ -126,6 +166,7 @@ async function openBatch(id) {
 
 document.querySelector("#register-batch").addEventListener("click", () => {
   viewVersion += 1;
+  batch = null;
   form.reset();
   const recent = modelNow ? new Date(modelNow) : new Date();
   form.elements.started_at.value = recent.toISOString().slice(0, 16);
@@ -163,6 +204,25 @@ form.addEventListener("submit", async event => {
   }
 });
 
-dialog.addEventListener("close", () => { viewVersion += 1; });
+dialog.addEventListener("close", () => { viewVersion += 1; batch = null; });
 stays.addEventListener("change", renderHistory);
 new ResizeObserver(renderHistory).observe(temperature);
+
+// Refresh only the visible card, also when telemetry is paused or ML recovers.
+setInterval(async () => {
+  if (!dialog.open || !batch || !form.hidden || refreshing || document.hidden) return;
+  refreshing = true;
+  const id = batch.id;
+  const version = viewVersion;
+  try {
+    const data = await api(`/demo/batches/${id}`);
+    if (version === viewVersion && dialog.open) {
+      renderBatch(data);
+      error.textContent = "";
+    }
+  } catch (reason) {
+    if (version === viewVersion) error.textContent = reason.message;
+  } finally {
+    refreshing = false;
+  }
+}, 2500);

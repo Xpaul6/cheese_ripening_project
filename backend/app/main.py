@@ -16,21 +16,27 @@ from backend.app.api.settings import router as settings_router
 from backend.app.api.stream import router as stream_router
 from backend.app.api.telemetry import router
 from backend.app.database import Session
+from backend.app.jobs.predictions import watch_predictions
 from backend.app.jobs.watchdog import watch_telemetry
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     watchdog = None
+    predictions = None
     if os.getenv("TELEMETRY_WATCHDOG", "1") == "1":
         watchdog = asyncio.create_task(watch_telemetry())
+    if os.getenv("ML_SCHEDULER", "1") == "1":
+        predictions = asyncio.create_task(watch_predictions())
     try:
         yield
     finally:
-        if watchdog is not None:
-            watchdog.cancel()
+        for task in (watchdog, predictions):
+            if task is None:
+                continue
+            task.cancel()
             with suppress(asyncio.CancelledError):
-                await watchdog
+                await task
 
 
 app = FastAPI(title="Управление созреванием сыра", version="0.1.0", lifespan=lifespan)

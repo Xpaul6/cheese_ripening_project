@@ -206,8 +206,11 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [predictions]
+                required: [predictions, model_version]
                 properties:
+                  model_version:
+                    type: string
+                    description: Версия модели, сформировавшей прогнозы.
                   predictions:
                     type: array
                     items:
@@ -514,7 +517,8 @@ paths:
       summary: Внести контрольную массу (FR-15)
       description: |
         Backend считает потери в % от массы при закладке и возвращает
-        обновлённую карточку партии.
+        обновлённую карточку партии. measured_at по умолчанию равен model_now;
+        замер вне истории партии или масса больше начальной отклоняются.
       parameters:
         - $ref: "#/components/parameters/BatchId"
       requestBody:
@@ -530,6 +534,10 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/BatchDetails"
+        "400":
+          description: Замер вне модельной истории или масса больше начальной.
+        "422":
+          description: Невалидная дата или неположительная/неконечная масса.
         "404":
           $ref: "#/components/responses/NotFound"
 
@@ -1258,6 +1266,13 @@ components:
               anyOf:
                 - $ref: "#/components/schemas/Prediction"
                 - type: "null"
+            prediction_status:
+              type: string
+              enum: [pending, ready, waiting_data, error, stale]
+              description: Состояние автоматического пересчёта; при ошибке сохраняется последний успешный прогноз.
+            prediction_message:
+              type: string
+              description: Пояснение ожидания данных, ошибки или актуальности прогноза.
 
     BatchMovement:
       type: object
@@ -1284,6 +1299,10 @@ components:
       type: object
       required: [mass]
       properties:
+        measured_at:
+          type: [string, "null"]
+          format: date-time
+          description: Модельное время замера; по умолчанию текущее model_now. Будущее время отклоняется.
         mass:
           type: number
           exclusiveMinimum: 0
@@ -1405,6 +1424,9 @@ components:
         computed_at:
           type: string
           format: date-time
+        model_version:
+          type: string
+          description: Версия сохранённого прогноза (backend).
         ready_date:
           type: string
           format: date
@@ -1438,19 +1460,19 @@ components:
                 type: string
                 examples: ["hours_out_temp_7d"]
               label:
-                type: string
+                type: [string, "null"]
                 examples: ["Часы вне диапазона по температуре за 7 суток"]
               impact:
                 type: number
               value:
-                type: number
+                type: [number, "null"]
                 description: Наблюдаемое значение признака у партии на дату прогноза.
               unit:
-                type: string
+                type: [string, "null"]
                 description: Единица измерения value.
               direction:
-                type: string
-                enum: [increases_risk, decreases_risk]
+                type: [string, "null"]
+                enum: [increases_risk, decreases_risk, null]
 
     Summary:
       type: object

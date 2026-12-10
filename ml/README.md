@@ -1,6 +1,6 @@
 # ML-сервис
 
-Рабочий автономный прототип: прогноз даты готовности партии и классификация
+Рабочий прототип с интеграцией backend: прогноз даты готовности партии и классификация
 риска брака (`low`, `medium`, `high`) с тремя SHAP-факторами. Python 3.12+,
 FastAPI, pandas/numpy, scikit-learn, LightGBM, SHAP, joblib, SQLAlchemy/psycopg.
 
@@ -13,15 +13,15 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r ml/requirements-dev.txt
 python -m emulator.generator
-python -m ml.train --output ml/artifacts/demo
-$env:ML_MODEL_DIR = 'ml/artifacts/demo'
+python -m ml.train --output ml/artifacts/local
+$env:ML_MODEL_DIR = 'ml/artifacts/local'
 $env:ML_FEATURES_CSV = 'data/current.csv'
 $env:ML_OUTCOMES_CSV = 'data/batches.csv'
 python -m uvicorn ml.serve.app:app --port 8001
 ```
 
 На Linux/macOS активируйте окружение через `source .venv/bin/activate`,
-переменные задайте через `export ML_MODEL_DIR=ml/artifacts/demo` и
+переменные задайте через `export ML_MODEL_DIR=ml/artifacts/local` и
 `export ML_FEATURES_CSV=data/current.csv`. Остальные команды совпадают.
 Для сравнения с итогом задайте также `export ML_OUTCOMES_CSV=data/batches.csv`.
 `--output` не перезаписывает существующий каталог. Для следующей версии
@@ -45,7 +45,7 @@ CSV-снимка и получите дату готовности, оставш
 Для страницы `POST /demo/predict` сначала получает обычный прогноз, затем читает
 отдельный CSV итогов и добавляет `actual_ready_date`, `error_days`,
 `absolute_error_days`, `comparison_status`. Итоговые метки не поступают в модель;
-`POST /predict` сохраняет прежний контракт. Проверяется совпадение ID и даты
+`POST /predict` возвращает прогноз без итоговых меток. Проверяется совпадение ID и даты
 начала партии, постоянство итогового срока и наличие завершённой истории.
 Если итоги не подключены, отсутствуют или не согласованы, прогноз продолжает
 работать, а страница объясняет, почему сравнение недоступно.
@@ -66,7 +66,7 @@ Invoke-RestMethod http://localhost:8001/predict -Method Post -ContentType 'appli
 ```
 
 Backend отправляет `POST /predict` с `{"batch_ids":[1,2,3]}` и получает
-`{"predictions":[...]}`. Каждый элемент совместим с `Prediction` из
+`{"predictions":[...],"model_version":"..."}`. Каждый элемент совместим с `Prediction` из
 `docs/api/openapi.yaml`: `batch_id`, `computed_at`, `ready_date`, `days_left`,
 `risk_level`, `probabilities`, `top_factors`. Только backend сохраняет результат
 в `predictions`. Сам ML ничего не записывает в БД.
@@ -171,10 +171,11 @@ MAE по всем возрастам 7..42: 0.710 суток. Матрица о�
 старые бинарные модели и не перезаписывает CSV:
 
 ```bash
-python -m ml.train --tune --reference-info ml/artifacts/demo/model_info.json
+python -m ml.train --tune --reference-info ml/artifacts/local/model_info.json
 ```
 
-Эквивалент — `make tune-ml`. Для другого исходного эксперимента передайте его
+Эквивалент — `make tune-ml`. В Makefile путь меняется через `ML_REFERENCE_INFO`.
+Для другого исходного эксперимента передайте его
 `model_info.json`. Проверяются hash исходного CSV, схема признаков и возраст
 оценки; ID обучающих и отложенных партий берутся из исходной версии.
 
@@ -222,11 +223,29 @@ Backend должен передавать ежедневные приращен�
 полную историю с первого дня и снимок на текущую модельную дату.
 Аномальные показания исключаются при расчёте витрины на стороне backend.
 
-**Backend уже создаёт `batches` и `batch_movements`; ещё отсутствуют
-`batch_daily_features`, сохранение прогнозов и суточный планировщик ML.** SQL-адаптер
-подготовлен под архитектуру, но весь цикл с PostgreSQL заработает после
-реализации этих частей backend. SQL-интеграция не проверена на живой БД.
-Для текущего прототипа используйте CSV-режим; он работает полностью автономно.
+После `alembic -c backend/alembic.ini upgrade head` backend создаёт витрину
+`batch_daily_features`, историю `predictions`, состояние повторов и `mass_checks`.
+APScheduler в backend пересчитывает витрину раз в модельную дату, вызывает
+`POST /predict` и сохраняет ответ вместе с версией модели. Открытая карточка
+партии основной панели обновляется автоматически. ML сам в БД не пишет.
+
+Для интегрированного режима оставьте `ML_FEATURES_CSV`, `ML_OUTCOMES_CSV` и
+`ML_MODEL_NOW` незаданными. ML читает настоящие модельные часы PostgreSQL.
+`GET /health` до инициализации часов отвечает 503; сервис при этом запущен.
+Создать партию с полной синтетической историей можно через
+`python -m backend.app.jobs.ml_demo_seed`. После запуска backend, ML и эмулятора
+откройте основную панель `http://localhost:8002/`, камеру 2 и **ДЕМО-ML-01**.
+Полная инструкция — в [backend/README.md](../backend/README.md).
+
+Снимок на дату D содержит наблюдения `[D−1 00:00, D 00:00)` UTC. Для каждого
+дня требуется не менее `ML_MIN_COVERAGE=0.95` пригодных минут. Аномалии,
+неизвестные режимы и отсутствие данных уменьшают покрытие; недостаточная
+история возвращает 409 и не используется для прогноза. backend сохраняет
+статус ожидания данных. Начальная масса является первым известным значением;
+последующие контрольные замеры используются только начиная с их модельной даты.
+
+SQL-интеграция проверяется в CI с PostgreSQL и реальной моделью; CSV-режим
+остаётся доступен для автономной демонстрации по инструкции выше.
 
 В CSV-режиме модельное время берётся из максимальной даты **всего** CSV,
 независимо от запрошенных партий. Для явного времени задайте `ML_MODEL_NOW`

@@ -2,6 +2,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, FiniteFloat, StringConstraints
 
+from backend.app.schemas.predictions import PredictionOut
 from backend.app.schemas.telemetry import (
     AlertOut,
     CameraId,
@@ -59,3 +60,7 @@ class BatchDetails(BatchShort):
     movements: list[BatchMovementOut]
     history: list[BatchHistory]
     alerts: list[AlertOut]
+    prediction: PredictionOut | None = None
+    prediction_status: Literal["pending", "ready", "waiting_data", "error", "stale"] = "pending"
+    prediction_message: str = "Ожидается автоматический расчёт прогноза."
+    mass_loss_pct: float | None = None

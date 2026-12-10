@@ -1,14 +1,16 @@
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from math import ceil
 
 from sqlalchemy import and_, func, or_, select, true
 from sqlalchemy.orm import Session, joinedload
 
 from backend.app.models.batches import Batch, BatchMovement
+from backend.app.models.predictions import MassCheck, Prediction, PredictionState
 from backend.app.models.telemetry import Alert, Reading, Regime
 from backend.app.repositories.history import reading_series
 from backend.app.schemas.batches import BatchDetails, BatchHistory, BatchMovementOut, BatchShort
+from backend.app.schemas.predictions import PredictionOut
 from backend.app.schemas.telemetry import AlertOut
 
 
@@ -119,6 +121,38 @@ def details(session: Session, batch: Batch, now: datetime) -> BatchDetails:
         else []
     )
     elapsed_days = (now - batch.started_at).days
+    mass = session.scalar(
+        select(MassCheck.mass)
+        .where(MassCheck.batch_id == batch.id, MassCheck.measured_at <= now)
+        .order_by(MassCheck.measured_at.desc())
+        .limit(1)
+    )
+    latest = session.scalar(
+        select(Prediction)
+        .where(Prediction.batch_id == batch.id)
+        .order_by(Prediction.computed_at.desc())
+        .limit(1)
+    )
+    state = session.get(PredictionState, batch.id)
+    prediction = None
+    status = state.status if state else "pending"
+    message = state.message if state else "Ожидается автоматический расчёт прогноза."
+    if latest is not None:
+        prediction = PredictionOut(
+            batch_id=batch.id,
+            computed_at=latest.computed_at,
+            ready_date=latest.ready_date,
+            days_left=max(0, (latest.ready_date - now.astimezone(UTC).date()).days),
+            risk_level=latest.risk_level,
+            probabilities=latest.probabilities,
+            top_factors=latest.top_factors,
+            model_version=latest.model_version,
+        )
+        if (
+            status == "ready"
+            and latest.computed_at.astimezone(UTC).date() < now.astimezone(UTC).date()
+        ):
+            status, message = "stale", "Прогноз устарел; выполняется автоматическое обновление."
     return BatchDetails(
         **short.model_dump(),
         cheese_type=batch.cheese_type,
@@ -133,4 +167,8 @@ def details(session: Session, batch: Batch, now: datetime) -> BatchDetails:
         ],
         history=[batch_history(session, stay) for stay in stays],
         alerts=[AlertOut.model_validate(alert, from_attributes=True) for alert in alerts],
+        prediction=prediction,
+        prediction_status=status,
+        prediction_message=message,
+        mass_loss_pct=100 * (1 - mass / batch.initial_mass) if mass is not None else None,
     )
