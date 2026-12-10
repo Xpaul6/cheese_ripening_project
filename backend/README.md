@@ -14,13 +14,17 @@
 режима, а `status` отражает работу оператора. Комментарии хранятся по порядку
 добавления, в `comment` возвращается последний.
 
-Из корня репозитория:
+В Docker: из корня выполните `make up`, затем откройте frontend на
+`http://localhost:8003/`. Миграции применяются автоматически.
+`make demo-ml-seed-docker` создаёт партию с полной синтетической историей для ML.
+
+Для запуска backend с хоста:
 
 ```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r backend/requirements-dev.txt -r emulator/requirements-dev.txt
-make up
+make up-db
 alembic -c backend/alembic.ini upgrade head
 uvicorn backend.app.main:app --port 8000
 ```
@@ -101,7 +105,7 @@ python -m backend.app.jobs.ml_demo_seed
 запуск не создаёт дубликат партии. Эта команда предназначена для демонстрации,
 а не для заполнения неизвестных данных реальных партий.
 
-Откройте `http://localhost:8002/` → «Графики и команды камеры» → камера 2 →
+Откройте `http://localhost:8003/` → «Графики и команды камеры» → камера 2 →
 **ДЕМО-ML-01**. В карточке видны дата готовности, остаток дней, риск,
 модельное время расчёта и три фактора. Открытая карточка обновляется каждые
 2.5 реальные секунды; backend считает новый прогноз один раз в модельную дату.

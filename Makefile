@@ -12,9 +12,9 @@ help: ## Показать список целей
 .env:
 	@test -f .env || { cp .env.example .env && echo "Создан .env из .env.example"; }
 
-up: .env ## Поднять весь стек: БД, backend, ML и эмулятор
+up: .env ## Поднять весь стек: БД, backend, ML, эмулятор и frontend
 	$(COMPOSE) up -d --build --wait --wait-timeout 600
-	@echo "Панель камер:  http://localhost:$$(grep -E '^EMULATOR_PORT=' .env | cut -d= -f2 || echo 8002)/"
+	@echo "Панель камер:  http://localhost:$$(awk -F= '/^FRONTEND_PORT=/{port=$$2} END{print port ? port : 8003}' .env)/"
 	@echo "Backend API:   http://localhost:$$(grep -E '^BACKEND_PORT=' .env | cut -d= -f2 || echo 8000)/docs"
 	@echo "ML-сервис:     http://localhost:$$(grep -E '^ML_PORT=' .env | cut -d= -f2 || echo 8001)/"
 
@@ -53,6 +53,13 @@ demo-seed-docker: .env ## То же, но внутри запущенного к
 demo-ml-seed: ## Создать партию с полной синтетической телеметрией для ML-интеграции
 	$(PYTHON) -m backend.app.jobs.ml_demo_seed
 
+.PHONY: demo-ml-seed-docker smoke-docker
+demo-ml-seed-docker: .env ## Создать демонстрационную ML-партию внутри контейнера backend
+	$(COMPOSE) exec -T backend python -m backend.app.jobs.ml_demo_seed
+
+smoke-docker: ## Собрать и проверить отдельный стек с временными БД/портами; затем удалить его
+	$(PYTHON) infra/smoke.py $(DOCKER_SMOKE_ARGS)
+
 test: ## Тесты backend, эмулятора, frontend и ML (backend требует PostgreSQL)
 	$(PYTHON) -m pytest backend/tests emulator/tests ml/tests frontend/tests
 
@@ -84,10 +91,10 @@ lint-ml: ## Линт ML и офлайн-генератора
 	$(PYTHON) -m ruff check ml emulator/generator.py
 
 lint: ## Проверить код backend, эмулятора, frontend и ML
-	$(PYTHON) -m ruff check backend emulator ml frontend
+	$(PYTHON) -m ruff check backend emulator ml frontend infra/smoke.py
 
 fmt: ## Отформатировать код backend, эмулятора, frontend и ML
-	$(PYTHON) -m ruff format backend emulator ml frontend
+	$(PYTHON) -m ruff format backend emulator ml frontend infra/smoke.py
 
 api-docs: ## Проверить, что openapi.yaml — валидный YAML
 	@if $(PYTHON) -c "import yaml" 2>/dev/null; then \
