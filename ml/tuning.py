@@ -42,7 +42,9 @@ def tune_parameters(
     seed: int = 42,
     regression_candidates=None,
     classification_candidates=None,
+    feature_names=None,
 ):
+    feature_names = FEATURES if feature_names is None else feature_names
     batches = rows.groupby("batch_id").risk_level.first()
     if folds < 2 or batches.value_counts().min() < folds:
         raise ValueError("Для CV нужны минимум два разбиения и достаточно партий каждого риска")
@@ -81,12 +83,14 @@ def tune_parameters(
         for training, validation in partitions:
             model = LGBMRegressor(**params)
             model.fit(
-                training[FEATURES], training.ready_age_days, sample_weight=batch_weights(training)
+                training[feature_names],
+                training.ready_age_days,
+                sample_weight=batch_weights(training),
             )
             scores.append(
                 float(
                     mean_absolute_error(
-                        validation.ready_age_days, model.predict(validation[FEATURES])
+                        validation.ready_age_days, model.predict(validation[feature_names])
                     )
                 )
             )
@@ -108,13 +112,13 @@ def tune_parameters(
         for training, validation in partitions:
             model = LGBMClassifier(objective="multiclass", **params)
             model.fit(
-                training[FEATURES], training.risk_level, sample_weight=batch_weights(training)
+                training[feature_names], training.risk_level, sample_weight=batch_weights(training)
             )
             scores.append(
                 float(
                     f1_score(
                         validation.risk_level,
-                        model.predict(validation[FEATURES]),
+                        model.predict(validation[feature_names]),
                         labels=RISK_LEVELS,
                         average="macro",
                         zero_division=0,
@@ -125,7 +129,7 @@ def tune_parameters(
                 float(
                     log_loss(
                         validation.risk_level,
-                        model.predict_proba(validation[FEATURES]),
+                        model.predict_proba(validation[feature_names]),
                         labels=model.classes_,
                     )
                 )

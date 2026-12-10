@@ -33,6 +33,7 @@ jobs:
       - run: node --check ml/serve/static/app.js
       - run: make test-ml
       - run: make smoke-ml
+      - run: python -m ml.smoke --advanced
       - run: make api-docs
 
   backend-integration:

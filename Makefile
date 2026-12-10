@@ -3,7 +3,7 @@ PYTHON ?= python3
 ML_REFERENCE_INFO ?= ml/artifacts/local/model_info.json
 
 .DEFAULT_GOAL := help
-.PHONY: help up down logs psql reset-db seed demo-seed demo-ml-seed test test-backend test-emulator test-ml smoke-ml train-ml tune-ml serve-ml lint lint-ml fmt api-docs
+.PHONY: help up down logs psql reset-db seed demo-seed demo-ml-seed test test-backend test-emulator test-ml smoke-ml train-ml train-ml-advanced tune-ml serve-ml lint lint-ml fmt api-docs
 
 help: ## Показать список целей
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) \
@@ -55,6 +55,9 @@ smoke-ml: ## Малое обучение и запуск HTTP ML-сервиса 
 
 train-ml: ## Обучить новую версию на data/batches.csv
 	$(PYTHON) -m ml.train
+
+train-ml-advanced: ## Ансамбль, динамические признаки и независимая калибровка
+	$(PYTHON) -m ml.advanced --tune
 
 tune-ml: ## Подобрать параметры по CV и переобучить на прежнем split
 	$(PYTHON) -m ml.train --tune --reference-info $(ML_REFERENCE_INFO)
