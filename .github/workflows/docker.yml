@@ -1,0 +1,33 @@
+name: Docker stack
+
+on:
+  pull_request:
+    paths:
+      - "backend/**"
+      - "emulator/**"
+      - "frontend/**"
+      - "ml/**"
+      - "infra/**"
+      - ".env.example"
+      - ".dockerignore"
+      - "compose.yaml"
+      - "Makefile"
+      - ".github/workflows/docker.yml"
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build and verify all five containers with a small ML fixture
+        run: make smoke-docker DOCKER_SMOKE_ARGS=--small-model

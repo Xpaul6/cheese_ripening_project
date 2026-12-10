@@ -1,4 +1,4 @@
-# Инфраструктура прототипа: PostgreSQL, backend, ML и эмулятор с панелью.
+# Инфраструктура прототипа: PostgreSQL, backend, ML, эмулятор и frontend.
 #
 # Один запуск всего стека из корня репозитория:
 #   docker compose -f infra/docker-compose.yml up --build
@@ -6,7 +6,8 @@
 #   make up
 #
 # После старта:
-#   панель камер  — http://localhost:8002/
+#   панель камер  — http://localhost:8003/
+#   эмулятор      — http://localhost:8002/ (переход на панель)
 #   backend API   — http://localhost:8000/docs
 #   ML-сервис     — http://localhost:8001/
 #
@@ -123,6 +124,8 @@ services:
     init: true
     environment:
       BACKEND_URL: http://backend:8000
+      # Это адрес в браузере пользователя, а не имя сервиса внутри Docker.
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:${FRONTEND_PORT:-8003}/}
       EMULATOR_AUTO_START: ${EMULATOR_AUTO_START:-1}
       EMULATOR_SECONDS_PER_MODEL_HOUR: ${EMULATOR_SECONDS_PER_MODEL_HOUR:-1.2}
       EMULATOR_BATCH_MINUTES: ${EMULATOR_BATCH_MINUTES:-96}
@@ -148,6 +151,35 @@ services:
       timeout: 5s
       retries: 12
       start_period: 15s
+
+  frontend:
+    build:
+      context: ..
+      dockerfile: frontend/Dockerfile
+    restart: unless-stopped
+    init: true
+    environment:
+      BACKEND_URL: http://backend:8000
+      EMULATOR_URL: http://emulator:8002
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      TZ: ${TZ:-Europe/Moscow}
+    ports:
+      - "${FRONTEND_PORT:-8003}:8003"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import urllib.request
+          urllib.request.urlopen("http://127.0.0.1:8003/", timeout=3).close()
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
 
 volumes:
   cheese_pgdata:
