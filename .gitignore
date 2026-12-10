@@ -32,7 +32,10 @@ data/
 *.sqlite3
 *.dump
 *.sql.gz
-ml/artifacts/
+ml/artifacts/*
+!ml/artifacts/*/
+ml/artifacts/*/*
+!ml/artifacts/*/model_info.json
 *.pkl
 *.joblib
 *.onnx

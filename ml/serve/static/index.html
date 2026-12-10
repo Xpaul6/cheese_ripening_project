@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#183f36">
+  <title>Прогноз созревания · Cheese Lab</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23183f36'/%3E%3Cpath d='M8 21V13L24 8V21Z' fill='%23f2cb72'/%3E%3Ccircle cx='14' cy='17' r='2' fill='%23183f36'/%3E%3Ccircle cx='21' cy='14' r='1.5' fill='%23183f36'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/" aria-label="Cheese Lab — главная">
+        <svg class="brand-icon" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="12" fill="currentColor"/><path d="M10 27V16L30 10V27Z" fill="#f2cb72"/><circle cx="17" cy="21" r="2.5" fill="#183f36"/><circle cx="26" cy="17" r="2" fill="#183f36"/></svg>
+        <span>Cheese Lab<span class="brand-caption">Лаборатория созревания</span></span>
+      </a>
+      <span class="demo-badge">Синтетические данные</span>
+    </div>
+  </header>
+
+  <main>
+    <div class="page-heading">
+      <div><p class="eyebrow">От условий к готовности</p><h1>Прогноз партии</h1><p class="intro">Когда будет готов сыр и что влияет на риск брака.</p></div>
+      <div class="model-clock"><span>Модельная дата</span><strong id="model-date">Загружаем…</strong></div>
+    </div>
+
+    <div id="error" class="error-box" role="alert" hidden><p id="error-text"></p><button id="retry" class="secondary-button" type="button">Попробовать снова</button></div>
+    <noscript><p class="error-box">Включите JavaScript, чтобы выбрать партию и получить прогноз.</p></noscript>
+
+    <div class="workspace">
+      <aside class="panel batch-panel" aria-labelledby="batch-panel-title">
+        <p class="eyebrow">Партия</p>
+        <h2 id="batch-panel-title">Выберите партию</h2>
+        <label for="batch-select">Доступные партии <span id="batch-count"></span></label>
+        <div class="select-wrap"><select id="batch-select" disabled><option>Загружаем список…</option></select></div>
+        <button id="refresh" class="primary-button" disabled type="button">Обновить прогноз</button>
+        <dl class="batch-details">
+          <div><dt>Начало созревания</dt><dd id="started-at">—</dd></div>
+          <div><dt>Возраст партии</dt><dd id="batch-age">—</dd></div>
+          <div><dt>Период созревания</dt><dd id="batch-period">—</dd></div>
+        </dl>
+        <div class="sidebar-note"><span class="note-icon" aria-hidden="true">i</span><p>Модель учитывает историю температуры, влажности и свойства партии.</p></div>
+      </aside>
+
+      <section class="results" aria-label="Результат прогноза" id="results" aria-busy="true">
+        <p id="status" class="status-line" role="status" aria-live="polite">Подключаемся к ML-сервису…</p>
+        <div id="prediction" hidden>
+          <div class="prediction-heading"><h2 id="prediction-title">Прогноз</h2><span id="computed-date"></span></div>
+          <div class="summary-grid">
+            <section class="panel ready-card" aria-labelledby="ready-title">
+              <p class="card-label" id="ready-title">Ожидаемая готовность</p>
+              <p class="ready-date" id="ready-date">—</p>
+              <p class="days-left" id="days-left">—</p>
+              <div class="maturity-track" aria-hidden="true"><span id="maturity-fill"></span></div>
+              <div class="track-labels"><span id="age-label"></span><span id="total-label"></span></div>
+              <p class="card-footnote">Расчёт от модельной даты, указанной вверху.</p>
+            </section>
+            <section class="panel risk-card" aria-labelledby="risk-title">
+              <p class="card-label" id="risk-title">Риск брака</p>
+              <p id="risk-level" class="risk-level">—</p>
+              <p class="risk-caption" id="risk-caption"></p>
+              <div id="probabilities" class="probabilities" aria-label="Оценки вероятностей классов риска"></div>
+            </section>
+          </div>
+
+          <section class="panel comparison-panel" aria-labelledby="comparison-title">
+            <div class="section-heading"><div><p class="eyebrow">Проверка на синтетике</p><h2 id="comparison-title">Прогноз и результат</h2></div></div>
+            <div class="comparison-grid">
+              <div><p class="comparison-label">Прогноз готовности</p><p class="comparison-date" id="comparison-predicted">—</p></div>
+              <div><p class="comparison-label">Фактическая готовность</p><p class="comparison-date" id="actual-ready-date">—</p></div>
+              <div><p class="comparison-label">Ошибка прогноза</p><p class="comparison-error" id="prediction-error">—</p></div>
+            </div>
+            <p class="comparison-caption" id="error-direction" aria-live="polite"></p>
+            <p class="explanation-note">Итог заранее известен из синтетики и используется только для сравнения. Ошибка считается по календарным датам.</p>
+          </section>
+
+          <section class="panel factors-panel" aria-labelledby="factors-title">
+            <div class="section-heading"><div><p class="eyebrow">Объяснение прогноза</p><h2 id="factors-title">Что влияет на риск</h2></div><span class="subtle-tag">3 главных фактора</span></div>
+            <p class="section-description">Зелёные факторы сдвигают оценку к низкому риску, красные — к высокому. Длина полосы показывает силу влияния.</p>
+            <ul id="factors" class="factors-list"></ul>
+            <p class="explanation-note">Факторы объясняют решение модели. Они не доказывают причину брака.</p>
+          </section>
+        </div>
+        <div id="empty-state" class="panel empty-state" hidden><h2>Пока нет доступных партий</h2><p>В текущем CSV нет наблюдений на выбранную модельную дату.</p></div>
+      </section>
+    </div>
+    <footer><span>Учебный ML-прототип</span><p>Модель обучена на синтетике. Даты и вероятности — оценки модели; качество на реальном производстве не проверено.</p></footer>
+  </main>
+</body>
+</html>

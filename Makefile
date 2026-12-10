@@ -2,7 +2,7 @@ COMPOSE = docker compose --env-file .env -f infra/docker-compose.yml
 PYTHON ?= python3
 
 .DEFAULT_GOAL := help
-.PHONY: help up down logs psql reset-db seed test test-backend test-emulator lint fmt api-docs
+.PHONY: help up down logs psql reset-db seed test test-backend test-emulator test-ml smoke-ml train-ml tune-ml serve-ml lint lint-ml fmt api-docs
 
 help: ## Показать список целей
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) \
@@ -28,11 +28,11 @@ reset-db: .env ## Удалить volume с данными и поднять БД
 	$(COMPOSE) down -v
 	$(COMPOSE) up -d db
 
-seed: ## TODO: сгенерировать синтетику (эмулятор + ~200 партий для ML)
-	@echo "seed: цель ещё не реализована — ждёт эмулятор/генератор"
+seed: ## Сгенерировать 200 партий и текущий CSV-снимок для ML
+	$(PYTHON) -m emulator.generator
 
-test: ## Тесты backend и эмулятора (нужен PostgreSQL)
-	$(PYTHON) -m pytest backend/tests emulator/tests
+test: ## Тесты backend, эмулятора и ML (для backend нужен PostgreSQL)
+	$(PYTHON) -m pytest backend/tests emulator/tests ml/tests
 
 test-backend: ## Интеграционные тесты backend
 	$(PYTHON) -m pytest backend/tests
@@ -40,11 +40,29 @@ test-backend: ## Интеграционные тесты backend
 test-emulator: ## Тесты эмулятора без PostgreSQL
 	$(PYTHON) -m pytest emulator/tests
 
-lint: ## Проверить код backend и эмулятора
-	$(PYTHON) -m ruff check backend emulator
+test-ml: ## Тесты ML без PostgreSQL
+	$(PYTHON) -m pytest ml/tests
 
-fmt: ## Отформатировать код backend и эмулятора
-	$(PYTHON) -m ruff format backend emulator
+smoke-ml: ## Малое обучение и запуск HTTP ML-сервиса без PostgreSQL
+	$(PYTHON) -m ml.smoke
+
+train-ml: ## Обучить новую версию на data/batches.csv
+	$(PYTHON) -m ml.train
+
+tune-ml: ## Подобрать параметры по CV и переобучить на прежнем split
+	$(PYTHON) -m ml.train --tune --reference-info ml/artifacts/demo/model_info.json
+
+serve-ml: ## Запустить ML (задайте ML_MODEL_DIR и источник признаков)
+	$(PYTHON) -m uvicorn ml.serve.app:app --port 8001
+
+lint-ml: ## Линт ML и офлайн-генератора
+	$(PYTHON) -m ruff check ml emulator/generator.py
+
+lint: ## Проверить код backend, эмулятора и ML
+	$(PYTHON) -m ruff check backend emulator ml
+
+fmt: ## Отформатировать код backend, эмулятора и ML
+	$(PYTHON) -m ruff format backend emulator ml
 
 api-docs: ## Проверить, что openapi.yaml — валидный YAML
 	@if $(PYTHON) -c "import yaml" 2>/dev/null; then \

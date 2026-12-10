@@ -39,13 +39,118 @@ tags:
     description: Настройки режимов
   - name: internal
     description: Служебные вызовы между сервисами
+  - name: ml
+    description: Отдельный ML-сервис на порту 8001
 
 paths:
+  /demo/predict:
+    servers:
+      - url: http://localhost:8001
+    post:
+      tags: [ml]
+      operationId: predictDemoBatches
+      summary: Прогноз и сравнение с итогом синтетики
+      description: |
+        Вызывает обычный прогноз до чтения ML_OUTCOMES_CSV. Итоговые метки
+        используются только для сравнения и не передаются модели. Отсутствие
+        или невалидность итогов не мешает вернуть прогноз: поля сравнения null,
+        причина указана в comparison_status. Ошибка считается по календарным
+        датам: error_days = ready_date - actual_ready_date.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [batch_ids]
+              additionalProperties: false
+              properties:
+                batch_ids:
+                  type: array
+                  minItems: 1
+                  maxItems: 1000
+                  uniqueItems: true
+                  items:
+                    type: integer
+                    minimum: 1
+      responses:
+        "200":
+          description: Прогнозы с результатами сравнения в порядке batch_ids.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [predictions]
+                properties:
+                  predictions:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/DemoPrediction"
+        "404":
+          description: Нет истории одной или нескольких партий.
+        "409":
+          description: История признаков неполная или невалидная.
+        "422":
+          description: Неверный запрос или дубли ID.
+        "503":
+          description: Модель или источник признаков недоступны.
+
+  /demo/batches:
+    servers:
+      - url: http://localhost:8001
+    get:
+      tags: [ml]
+      operationId: listDemoBatches
+      summary: Список партий для локальной страницы ML
+      description: |
+        Демонстрация на ML_FEATURES_CSV. Возвращает последнее наблюдение каждой
+        партии не позднее модельной даты, без итоговых меток. SQL-режим здесь
+        не поддерживается; реестр партий основной системы остаётся в backend.
+      responses:
+        "200":
+          description: Список партий и модельное время CSV-снимка.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [model_now, batches]
+                properties:
+                  model_now:
+                    type: string
+                    format: date-time
+                  batches:
+                    type: array
+                    items:
+                      type: object
+                      required: [batch_id, started_at, features_date, age_days, period_no]
+                      properties:
+                        batch_id:
+                          type: integer
+                        started_at:
+                          type: string
+                          format: date
+                        features_date:
+                          type: string
+                          format: date
+                        age_days:
+                          type: integer
+                        period_no:
+                          type: integer
+                          enum: [1, 2, 3]
+        "503":
+          description: CSV недоступен, невалиден или CSV-режим не настроен.
+
   /health:
     get:
       tags: [internal]
       operationId: health
       summary: Проверка живости сервиса
+      servers:
+        - url: http://localhost:8000
+        - url: http://localhost:8001
+      description: |
+        Backend возвращает status и db. ML возвращает status и model_version;
+        проверяет загрузку модели и доступность источника признаков.
       responses:
         "200":
           description: Сервис работает
@@ -60,6 +165,98 @@ paths:
                   db:
                     type: string
                     enum: [ok, degraded]
+                  model_version:
+                    type: string
+                    description: Версия модели, только у ML-сервиса.
+        "503":
+          description: ML-модель или источник признаков не готовы.
+
+  /predict:
+    servers:
+      - url: http://localhost:8001
+    post:
+      tags: [ml]
+      operationId: predictBatches
+      summary: Прогноз готовности и риска по партиям
+      description: |
+        ML читает полную историю суточных признаков до текущей модельной даты.
+        Ответ атомарный: если нет хотя бы одной партии, возвращается 404.
+        computed_at содержит модельное время. Сохранение выполняет backend.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [batch_ids]
+              additionalProperties: false
+              properties:
+                batch_ids:
+                  type: array
+                  minItems: 1
+                  maxItems: 1000
+                  uniqueItems: true
+                  items:
+                    type: integer
+                    minimum: 1
+      responses:
+        "200":
+          description: Прогнозы в порядке запрошенных batch_ids.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [predictions]
+                properties:
+                  predictions:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Prediction"
+        "404":
+          description: Нет истории одной или нескольких партий.
+        "409":
+          description: История неполная, невалидная или отстаёт от модельной даты.
+        "422":
+          description: Неверный запрос, пустой список, нецелые ID или дубли ID.
+        "503":
+          description: Модель не загружена или источник признаков недоступен.
+
+  /model/info:
+    servers:
+      - url: http://localhost:8001
+    get:
+      tags: [ml]
+      operationId: getModelInfo
+      summary: Версия, параметры обучения и метрики ML
+      responses:
+        "200":
+          description: Содержимое model_info.json выбранной версии.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [version, trained_at, feature_schema_version, features, metrics, split]
+                properties:
+                  version:
+                    type: string
+                  trained_at:
+                    type: string
+                    format: date-time
+                    description: Настенное UTC-время офлайн-обучения.
+                  feature_schema_version:
+                    type: integer
+                  features:
+                    type: array
+                    items:
+                      type: string
+                  metrics:
+                    type: object
+                    description: MAE, macro-F1, матрица ошибок и baseline.
+                  split:
+                    type: object
+                    description: Непересекающиеся ID обучающих и отложенных партий.
+        "503":
+          description: Модель не загружена.
 
   /api/v1/ingest:
     post:
@@ -1008,6 +1205,26 @@ components:
           type: string
           enum: [open, done]
 
+    DemoPrediction:
+      allOf:
+        - $ref: "#/components/schemas/Prediction"
+        - type: object
+          required: [actual_ready_date, error_days, absolute_error_days, comparison_status]
+          properties:
+            actual_ready_date:
+              type: [string, "null"]
+              format: date
+              description: Дата начала плюс итоговый срок синтетики, округлённый вверх.
+            error_days:
+              type: [integer, "null"]
+              description: Прогноз минус факт в сутках; отрицательное значение — раньше.
+            absolute_error_days:
+              type: [integer, "null"]
+              minimum: 0
+            comparison_status:
+              type: string
+              enum: [available, not_configured, missing_outcome, unavailable]
+
     Prediction:
       type: object
       required: [batch_id, computed_at, ready_date, risk_level]
@@ -1023,6 +1240,7 @@ components:
           description: Прогноз даты готовности (FR-16).
         days_left:
           type: integer
+          minimum: 0
         risk_level:
           type: string
           enum: [low, medium, high]
@@ -1031,10 +1249,16 @@ components:
           type: object
           additionalProperties:
             type: number
+            minimum: 0
+            maximum: 1
           description: Вероятности классов риска.
         top_factors:
           type: array
-          description: Факторы, повлиявшие на оценку риска (SHAP, топ-3).
+          maxItems: 3
+          description: |
+            Топ-3 по абсолютному SHAP-вкладу в log(P(high)/P(low)).
+            Положительный impact повышает риск относительно low, отрицательный снижает.
+            Значения не являются процентными пунктами вероятности.
           items:
             type: object
             required: [feature, impact]
@@ -1047,6 +1271,12 @@ components:
                 examples: ["Часы вне диапазона по температуре за 7 суток"]
               impact:
                 type: number
+              value:
+                type: number
+                description: Наблюдаемое значение признака у партии на дату прогноза.
+              unit:
+                type: string
+                description: Единица измерения value.
               direction:
                 type: string
                 enum: [increases_risk, decreases_risk]
