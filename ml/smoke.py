@@ -1,5 +1,6 @@
 """Small end-to-end fixture: generate, train, load, predict and start HTTP server."""
 
+import argparse
 import json
 import os
 import socket
@@ -14,16 +15,25 @@ from pathlib import Path
 import pandas as pd
 
 from emulator.generator import generate_batches
+from ml.advanced import train_advanced
 from ml.train import train
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--advanced", action="store_true")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="cheese-ml-") as temporary:
         directory = Path(temporary)
-        data = generate_batches(30, seed=17)
+        count = 90 if args.advanced else 30
+        data = generate_batches(count, seed=17)
         source = directory / "batches.csv"
         data.to_csv(source, index=False)
-        model_dir = train(source, directory / "model", seed=17, n_estimators=30)
+        model_dir = (
+            train_advanced(source, directory / "model", seed=17, n_estimators=12, members=2)
+            if args.advanced
+            else train(source, directory / "model", seed=17, n_estimators=30)
+        )
         snapshot = directory / "snapshot.csv"
         data[pd.to_datetime(data.date) <= "2025-02-14"].drop(
             columns=["ready_age_days", "risk_level"]
@@ -75,7 +85,7 @@ def main():
                 assert response.status == 200
                 assert 'id="batch-select"' in response.read().decode("utf-8")
             with urllib.request.urlopen(base_url + "/demo/batches", timeout=5) as response:
-                assert len(json.load(response)["batches"]) == 30
+                assert len(json.load(response)["batches"]) == count
             with urllib.request.urlopen(request, timeout=20) as response:
                 predictions = json.load(response)["predictions"]
             assert len(predictions) == 3
