@@ -1,0 +1,11 @@
+# Точка входа для запуска всего стека из корня репозитория:
+#   docker compose up --build
+#
+# Само описание сервисов лежит в infra/docker-compose.yml; include подключает
+# его, сохраняя относительные пути (контекст сборки и initdb).
+# Эквивалент: docker compose -f infra/docker-compose.yml up --build
+
+name: cheese-ripening
+
+include:
+  - infra/docker-compose.yml

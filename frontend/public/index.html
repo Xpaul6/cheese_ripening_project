@@ -1,0 +1,505 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#174c3c" />
+    <title>Созревание · Камеры и партии</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23174c3c'/%3E%3Cpath d='M7 23V13L25 7V23Z' fill='%23f0cc79'/%3E%3Ccircle cx='14' cy='18' r='2' fill='%23174c3c'/%3E%3Ccircle cx='21' cy='14' r='1.5' fill='%23174c3c'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/app.js" type="module"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#content">К содержимому</a>
+    <aside class="sidebar">
+      <a class="brand" href="#/cameras"
+        ><span class="brand-mark" aria-hidden="true">◒</span
+        ><span>Созревание<small>Контроль качества сыра</small></span></a
+      >
+      <p class="nav-caption">РАБОЧЕЕ ПРОСТРАНСТВО</p>
+      <nav aria-label="Основная навигация">
+        <a href="#/cameras" data-nav="cameras"
+          ><span aria-hidden="true">▦</span>Камеры</a
+        >
+        <a href="#/batches" data-nav="batches"
+          ><span aria-hidden="true">▤</span>Партии</a
+        >
+        <a href="#/alerts" data-nav="alerts"
+          ><span aria-hidden="true">◉</span>Оповещения<span
+            class="nav-count"
+            id="nav-alert-count"
+            >—</span
+          ></a
+        >
+        <a href="#/settings" data-nav="settings"
+          ><span aria-hidden="true">⚙</span>Настройки</a
+        >
+      </nav>
+      <div class="sidebar-bottom">
+        <a class="demo-link" href="#/demo">◈ <span>Демонстрация</span></a>
+        <p>Учебный прототип<br />Синтетические данные</p>
+      </div>
+    </aside>
+    <div class="shell">
+      <header class="topbar">
+        <p class="breadcrumb" id="breadcrumb">Производство / Камеры</p>
+        <div class="top-controls">
+          <span class="connection" id="connection" role="status"
+            >Подключение…</span
+          ><label class="role-label"
+            >Роль<select id="role">
+              <option value="operator">Оператор</option>
+              <option value="technologist">Технолог</option>
+              <option value="manager">Руководитель</option>
+            </select></label
+          >
+        </div>
+      </header>
+      <main id="content" tabindex="-1">
+        <div class="page-heading">
+          <div>
+            <p class="eyebrow" id="eyebrow">МИКРОКЛИМАТ И КАЧЕСТВО</p>
+            <h1 id="page-title">Камеры созревания</h1>
+            <p class="intro" id="page-description">
+              Условия хранения, состояние оборудования и партии — в одном месте.
+            </p>
+          </div>
+          <div class="model-clock">
+            <span>Модельное время · UTC</span><strong id="model-clock">—</strong
+            ><small id="stream-status">Подключаем обновления</small>
+          </div>
+        </div>
+        <div
+          class="notice error-notice"
+          id="global-error"
+          role="alert"
+          hidden
+        ></div>
+        <div
+          class="notice error-notice"
+          id="route-error"
+          role="alert"
+          hidden
+        ></div>
+        <section data-page="cameras" aria-label="Обзор камер">
+          <div class="metrics" id="metrics"></div>
+          <div class="section-heading">
+            <h2>Камеры хранения</h2>
+            <span class="subtle">Отклонения показаны первыми</span>
+          </div>
+          <div class="camera-grid" id="cameras">
+            <p class="empty">Загружаем камеры…</p>
+          </div>
+          <section class="surface recent-section">
+            <div class="section-heading">
+              <h2>Последние оповещения</h2>
+              <a href="#/alerts">Весь журнал →</a>
+            </div>
+            <div id="recent-alerts"></div>
+          </section>
+        </section>
+        <section data-page="camera" hidden>
+          <a class="back-link" href="#/cameras">← Все камеры</a>
+          <div class="metrics" id="camera-facts"></div>
+          <section class="surface">
+            <div class="section-heading">
+              <div>
+                <h2>История условий</h2>
+                <p class="hint">
+                  Границы режима показаны пунктиром, аномалии — красными
+                  отметками.
+                </p>
+              </div>
+              <label
+                >Период<select id="camera-period">
+                  <option value="recent">Последние 2 часа</option>
+                  <option value="day">Сутки</option>
+                  <option value="week">Неделя</option>
+                  <option value="all">Весь срок</option>
+                </select></label
+              >
+            </div>
+            <div class="charts">
+              <div>
+                <h3>Температура, °C</h3>
+                <canvas
+                  id="camera-temperature"
+                  role="img"
+                  aria-label="Температура камеры"
+                ></canvas>
+              </div>
+              <div>
+                <h3>Влажность, %</h3>
+                <canvas
+                  id="camera-humidity"
+                  role="img"
+                  aria-label="Влажность камеры"
+                ></canvas>
+              </div>
+            </div>
+            <p class="hint" id="camera-chart-status" role="status"></p>
+          </section>
+          <div class="two-columns">
+            <section class="surface">
+              <div class="section-heading">
+                <h2>Партии камеры</h2>
+                <button class="small" data-action="register">
+                  Добавить партию
+                </button>
+              </div>
+              <div id="camera-batches"></div>
+            </section>
+            <section class="surface">
+              <div class="section-heading">
+                <h2>Журнал команд</h2>
+                <span class="subtle">Последние 30</span>
+              </div>
+              <div id="camera-commands"></div>
+            </section>
+          </div>
+        </section>
+        <section data-page="batches" hidden>
+          <div class="toolbar">
+            <label
+              >Камера<select id="batches-camera">
+                <option value="">Все камеры</option>
+              </select></label
+            ><button class="primary" data-action="register">
+              Зарегистрировать партию
+            </button>
+          </div>
+          <p class="hint registration-role-hint">
+            Регистрация доступна в роли «Технолог».
+          </p>
+          <div class="surface table-wrap" id="batches-list"></div>
+        </section>
+        <section data-page="batch" hidden>
+          <a class="back-link" href="#/batches">← Все партии</a>
+          <div class="batch-overview">
+            <section class="surface">
+              <div class="section-heading">
+                <h2>Паспорт партии</h2>
+                <span class="badge" id="batch-state">—</span>
+              </div>
+              <dl class="facts" id="batch-facts"></dl>
+            </section>
+            <section class="surface prediction-panel">
+              <p class="eyebrow">ПРОГНОЗ ГОТОВНОСТИ</p>
+              <h2 id="ready-date">Ожидается расчёт</h2>
+              <p class="hint" id="prediction-message"></p>
+              <dl class="prediction-stats" id="prediction-stats"></dl>
+              <h3>Что влияет на риск</h3>
+              <ul class="factor-list" id="prediction-factors"></ul>
+              <p class="hint">
+                Оценка модели на синтетических данных. Прогноз обновляется по
+                модельным суткам.
+              </p>
+            </section>
+          </div>
+          <section class="surface">
+            <div class="section-heading">
+              <div>
+                <h2>Условия хранения</h2>
+                <p class="hint" id="batch-outside"></p>
+              </div>
+              <label>Период хранения<select id="batch-stay"></select></label>
+            </div>
+            <div class="charts">
+              <div>
+                <h3>Температура, °C</h3>
+                <canvas
+                  id="batch-temperature"
+                  role="img"
+                  aria-label="Температура партии"
+                ></canvas>
+              </div>
+              <div>
+                <h3>Влажность, %</h3>
+                <canvas
+                  id="batch-humidity"
+                  role="img"
+                  aria-label="Влажность партии"
+                ></canvas>
+              </div>
+            </div>
+          </section>
+          <div class="two-columns">
+            <section class="surface">
+              <h2>Контрольная масса</h2>
+              <p class="hint" id="mass-loss">Замеров пока нет</p>
+              <form id="mass-form" class="inline-form">
+                <label
+                  >Масса, кг<input
+                    name="mass"
+                    type="number"
+                    min="0.001"
+                    step="any"
+                    required /></label
+                ><button type="submit" class="primary">Сохранить замер</button>
+              </form>
+              <p class="hint">Замер сохраняется на текущее модельное время.</p>
+              <p id="mass-message" role="status" class="form-message"></p>
+            </section>
+            <section class="surface">
+              <h2>Оповещения партии</h2>
+              <div id="batch-alerts"></div>
+            </section>
+          </div>
+        </section>
+        <section data-page="alerts" hidden>
+          <form class="toolbar filters" id="alerts-filter">
+            <label
+              >Камера<select name="camera_id" id="alerts-camera">
+                <option value="">Все камеры</option>
+              </select></label
+            ><label
+              >Статус<select name="status">
+                <option value="">Все статусы</option>
+                <option value="new">Новое</option>
+                <option value="acked">В работе</option>
+                <option value="closed">Закрыто</option>
+              </select></label
+            ><label
+              >Уровень<select name="level">
+                <option value="">Все уровни</option>
+                <option value="warning">Предупреждение</option>
+                <option value="critical">Критическое</option>
+              </select></label
+            ><button type="submit">Применить</button
+            ><button type="reset" class="quiet">Сбросить</button>
+          </form>
+          <div class="surface table-wrap" id="alerts-list"></div>
+          <p class="hint">
+            До 100 записей по выбранным фильтрам. Восстановление режима и
+            закрытие оператором показаны отдельно.
+          </p>
+        </section>
+        <section data-page="settings" hidden>
+          <p class="notice" id="settings-role-hint">
+            Изменение настроек доступно в роли «Технолог».
+          </p>
+          <div class="two-columns settings-layout">
+            <section class="surface">
+              <div class="section-heading">
+                <h2>Камеры</h2>
+                <button id="new-camera" class="small">Добавить</button>
+              </div>
+              <div id="settings-cameras"></div>
+            </section>
+            <section class="surface">
+              <div class="section-heading">
+                <h2 id="regime-title">Режим камеры</h2>
+                <button id="camera-toggle" class="small quiet">
+                  Отключить
+                </button>
+              </div>
+              <form id="regime-form" class="form-grid">
+                <label class="new-camera-field" hidden
+                  >Название<input name="name" maxlength="80" /></label
+                ><label class="new-camera-field" hidden
+                  >Период созревания<select name="period_no">
+                    <option value="1">Первый</option>
+                    <option value="2" selected>Второй</option>
+                    <option value="3">Третий</option>
+                  </select></label
+                >
+                <fieldset>
+                  <legend>Температура, °C</legend>
+                  <div class="form-pair">
+                    <label
+                      >От<input
+                        name="temp_min"
+                        type="number"
+                        min="-10"
+                        max="40"
+                        step="any"
+                        required /></label
+                    ><label
+                      >До<input
+                        name="temp_max"
+                        type="number"
+                        min="-10"
+                        max="40"
+                        step="any"
+                        required
+                    /></label>
+                  </div>
+                </fieldset>
+                <fieldset>
+                  <legend>Влажность, %</legend>
+                  <div class="form-pair">
+                    <label
+                      >От<input
+                        name="rh_min"
+                        type="number"
+                        min="0"
+                        max="100"
+                        step="any"
+                        required /></label
+                    ><label
+                      >До<input
+                        name="rh_max"
+                        type="number"
+                        min="0"
+                        max="100"
+                        step="any"
+                        required
+                    /></label>
+                  </div>
+                </fieldset>
+                <button type="submit" class="primary">Сохранить режим</button>
+              </form>
+              <p class="form-message" id="settings-message" role="status"></p>
+            </section>
+          </div>
+        </section>
+        <section data-page="demo" hidden>
+          <div class="notice">
+            Управляйте учебными отказами и наблюдайте реакцию системы в разделах
+            «Камеры» и «Оповещения».
+          </div>
+          <section class="surface telemetry-panel">
+            <div>
+              <h2>Поток показаний</h2>
+              <p class="hint" id="telemetry-state">
+                Проверяем состояние эмулятора…
+              </p>
+            </div>
+            <button id="telemetry-toggle" class="primary" disabled>
+              Остановить поток
+            </button>
+          </section>
+          <div class="scenario-grid" id="scenarios"></div>
+          <p class="form-message" id="demo-message" role="status"></p>
+        </section>
+        <footer>
+          <span>Созревание · Учебный проект</span
+          ><span id="updated-at">Данные ещё не получены</span>
+        </footer>
+      </main>
+    </div>
+    <dialog id="register-dialog" aria-labelledby="register-title">
+      <div class="dialog-heading">
+        <div>
+          <p class="eyebrow">УЧЁТ ПРОДУКЦИИ</p>
+          <h2 id="register-title">Новая партия</h2>
+        </div>
+        <button
+          type="button"
+          data-close="register-dialog"
+          aria-label="Закрыть регистрацию"
+          class="icon-button"
+        >
+          ×
+        </button>
+      </div>
+      <form id="register-form" class="form-grid">
+        <label
+          >Номер партии<input
+            name="number"
+            maxlength="120"
+            required
+            placeholder="Например, П-2026-014" /></label
+        ><label
+          >Вид сыра<input
+            name="cheese_type"
+            value="Голландский"
+            maxlength="120"
+            required /></label
+        ><label
+          >Камера<select
+            name="camera_id"
+            id="register-camera"
+            required
+          ></select></label
+        ><label
+          >Дата закладки (UTC)<input
+            name="started_at"
+            type="datetime-local"
+            required /></label
+        ><label
+          >Масса при закладке, кг<input
+            name="initial_mass"
+            type="number"
+            min="0.001"
+            step="any"
+            required
+        /></label>
+        <fieldset>
+          <legend>Показатели молока</legend>
+          <div class="form-pair">
+            <label
+              >Жир, %<input
+                name="milk_fat"
+                type="number"
+                min="0"
+                max="100"
+                step="any"
+                required /></label
+            ><label
+              >Белок, %<input
+                name="milk_protein"
+                type="number"
+                min="0"
+                max="100"
+                step="any"
+                required
+            /></label>
+          </div>
+          <label
+            >Кислотность, °Т<input
+              name="milk_acidity"
+              type="number"
+              min="0"
+              step="any"
+              required
+          /></label>
+        </fieldset>
+        <p class="form-message" id="register-message" role="alert"></p>
+        <div class="dialog-actions">
+          <button type="button" data-close="register-dialog" class="quiet">
+            Отмена</button
+          ><button class="primary" type="submit">Зарегистрировать</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="alert-dialog" aria-labelledby="alert-title">
+      <div class="dialog-heading">
+        <div>
+          <p class="eyebrow">ОПОВЕЩЕНИЕ</p>
+          <h2 id="alert-title">Отклонение режима</h2>
+        </div>
+        <button
+          type="button"
+          data-close="alert-dialog"
+          aria-label="Закрыть окно оповещения"
+          class="icon-button"
+        >
+          ×
+        </button>
+      </div>
+      <div id="alert-description"></div>
+      <h3>История комментариев</h3>
+      <ul class="comments" id="alert-comments"></ul>
+      <form id="comment-form">
+        <label
+          >Комментарий<textarea
+            name="text"
+            rows="3"
+            maxlength="1000"
+            required
+            placeholder="Что проверили и какие меры приняли"
+          ></textarea></label
+        ><button type="submit">Добавить комментарий</button>
+      </form>
+      <p class="form-message" id="alert-message" role="alert"></p>
+      <div class="dialog-actions">
+        <button id="ack-alert">Взять в работу</button
+        ><button id="close-alert" class="primary">Закрыть оповещение</button>
+      </div>
+    </dialog>
+  </body>
+</html>

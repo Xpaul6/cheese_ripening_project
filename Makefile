@@ -3,7 +3,7 @@ PYTHON ?= python3
 ML_REFERENCE_INFO ?= ml/artifacts/local/model_info.json
 
 .DEFAULT_GOAL := help
-.PHONY: help up down logs psql reset-db seed demo-seed demo-ml-seed test test-backend test-emulator test-ml smoke-ml train-ml train-ml-advanced tune-ml serve-ml lint lint-ml fmt api-docs
+.PHONY: help up up-db build down logs ps psql reset-db seed demo-seed demo-seed-docker demo-ml-seed test test-backend test-emulator test-ml smoke-ml train-ml tune-ml serve-ml lint lint-ml fmt api-docs
 
 help: ## Показать список целей
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) \
@@ -12,34 +12,56 @@ help: ## Показать список целей
 .env:
 	@test -f .env || { cp .env.example .env && echo "Создан .env из .env.example"; }
 
-up: .env ## Поднять PostgreSQL
+up: .env ## Поднять весь стек: БД, backend, ML, эмулятор и frontend
+	$(COMPOSE) up -d --build --wait --wait-timeout 600
+	@echo "Панель камер:  http://localhost:$$(awk -F= '/^FRONTEND_PORT=/{port=$$2} END{print port ? port : 8003}' .env)/"
+	@echo "Backend API:   http://localhost:$$(grep -E '^BACKEND_PORT=' .env | cut -d= -f2 || echo 8000)/docs"
+	@echo "ML-сервис:     http://localhost:$$(grep -E '^ML_PORT=' .env | cut -d= -f2 || echo 8001)/"
+
+up-db: .env ## Поднять только PostgreSQL (запуск сервисов с хоста)
 	$(COMPOSE) up -d --wait db
 	@echo "PostgreSQL: localhost:$$(grep -E '^POSTGRES_PORT=' .env | cut -d= -f2 || echo 5432)"
+
+build: .env ## Пересобрать образы без запуска
+	$(COMPOSE) build
 
 down: .env ## Остановить контейнеры (данные сохраняются)
 	$(COMPOSE) down
 
-logs: .env ## Логи БД
-	$(COMPOSE) logs -f db
+logs: .env ## Логи всех сервисов
+	$(COMPOSE) logs -f --tail=100
+
+ps: .env ## Состояние сервисов
+	$(COMPOSE) ps
 
 psql: .env ## Открыть psql внутри контейнера
 	$(COMPOSE) exec db sh -c 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
 
-reset-db: .env ## Удалить volume с данными и поднять БД заново
+reset-db: .env ## Удалить volume с данными и поднять стек заново
 	$(COMPOSE) down -v
-	$(COMPOSE) up -d --wait db
+	$(COMPOSE) up -d --build --wait --wait-timeout 600
 
 seed: ## Сгенерировать 200 партий и текущий CSV-снимок для ML
 	$(PYTHON) -m emulator.generator
 
-demo-seed: ## Зарегистрировать демонстрационную партию через backend
+demo-seed: ## Зарегистрировать демонстрационную партию через backend (с хоста)
 	$(PYTHON) -m backend.app.jobs.demo_seed
+
+demo-seed-docker: .env ## То же, но внутри запущенного контейнера backend
+	$(COMPOSE) exec -T backend python -m backend.app.jobs.demo_seed
 
 demo-ml-seed: ## Создать партию с полной синтетической телеметрией для ML-интеграции
 	$(PYTHON) -m backend.app.jobs.ml_demo_seed
 
-test: ## Тесты backend, эмулятора и ML (для backend нужен PostgreSQL)
-	$(PYTHON) -m pytest backend/tests emulator/tests ml/tests
+.PHONY: demo-ml-seed-docker smoke-docker
+demo-ml-seed-docker: .env ## Создать демонстрационную ML-партию внутри контейнера backend
+	$(COMPOSE) exec -T backend python -m backend.app.jobs.ml_demo_seed
+
+smoke-docker: ## Собрать и проверить отдельный стек с временными БД/портами; затем удалить его
+	$(PYTHON) infra/smoke.py $(DOCKER_SMOKE_ARGS)
+
+test: ## Тесты backend, эмулятора, frontend и ML (backend требует PostgreSQL)
+	$(PYTHON) -m pytest backend/tests emulator/tests ml/tests frontend/tests
 
 test-backend: ## Интеграционные тесты backend
 	$(PYTHON) -m pytest backend/tests
@@ -68,11 +90,11 @@ serve-ml: ## Запустить ML (задайте ML_MODEL_DIR и источн�
 lint-ml: ## Линт ML и офлайн-генератора
 	$(PYTHON) -m ruff check ml emulator/generator.py
 
-lint: ## Проверить код backend, эмулятора и ML
-	$(PYTHON) -m ruff check backend emulator ml
+lint: ## Проверить код backend, эмулятора, frontend и ML
+	$(PYTHON) -m ruff check backend emulator ml frontend infra/smoke.py
 
-fmt: ## Отформатировать код backend, эмулятора и ML
-	$(PYTHON) -m ruff format backend emulator ml
+fmt: ## Отформатировать код backend, эмулятора, frontend и ML
+	$(PYTHON) -m ruff format backend emulator ml frontend infra/smoke.py
 
 api-docs: ## Проверить, что openapi.yaml — валидный YAML
 	@if $(PYTHON) -c "import yaml" 2>/dev/null; then \
@@ -82,3 +104,15 @@ api-docs: ## Проверить, что openapi.yaml — валидный YAML
 	else \
 		echo "Нужен pyyaml (pip install pyyaml) или ruby"; exit 1; \
 	fi
+
+.PHONY: serve-frontend test-frontend check-frontend
+serve-frontend: ## Запустить дашборд на порту 8003
+	$(PYTHON) -m uvicorn frontend.app:app --port 8003
+
+test-frontend: ## Проверить шлюз frontend без БД
+	$(PYTHON) -m pytest frontend/tests
+
+check-frontend: ## Проверить статические модули frontend и Python
+	node --check frontend/public/app.js
+	node --check frontend/public/chart.js
+	$(PYTHON) -m ruff check frontend

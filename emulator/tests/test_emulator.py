@@ -92,7 +92,7 @@ def test_backend_failure_is_reported_to_panel():
     with TestClient(app) as client:
         mock = httpx.AsyncClient(base_url="http://backend", transport=transport)
         app.state.backend = mock
-        assert client.get("/").status_code == 200
+        assert client.get("/", follow_redirects=False).status_code == 307
         assert client.get("/demo/snapshot").json() == {
             "detail": "Backend вернул HTTP 503 для /api/v1/cameras",
         }

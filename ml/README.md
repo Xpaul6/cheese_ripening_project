@@ -233,8 +233,9 @@ APScheduler в backend пересчитывает витрину раз в мо�
 `ML_MODEL_NOW` незаданными. ML читает настоящие модельные часы PostgreSQL.
 `GET /health` до инициализации часов отвечает 503; сервис при этом запущен.
 Создать партию с полной синтетической историей можно через
-`python -m backend.app.jobs.ml_demo_seed`. После запуска backend, ML и эмулятора
-откройте основную панель `http://localhost:8002/`, камеру 2 и **ДЕМО-ML-01**.
+`python -m backend.app.jobs.ml_demo_seed`. В Docker используйте
+`make demo-ml-seed-docker`. После запуска всего стека
+откройте основную панель `http://localhost:8003/`, камеру 2 и **ДЕМО-ML-01**.
 Полная инструкция — в [backend/README.md](../backend/README.md).
 
 Снимок на дату D содержит наблюдения `[D−1 00:00, D 00:00)` UTC. Для каждого

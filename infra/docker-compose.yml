@@ -1,9 +1,17 @@
-# Инфраструктура прототипа.
-# Запуск из корня репозитория:  make up
-# Эквивалент:  docker compose -f infra/docker-compose.yml up -d db
+# Инфраструктура прототипа: PostgreSQL, backend, ML, эмулятор и frontend.
 #
-# На текущем этапе поднимается только PostgreSQL — он разблокирует backend и ML.
-# Backend, ML, эмулятор и frontend добавляются сюда по мере готовности модулей.
+# Один запуск всего стека из корня репозитория:
+#   docker compose -f infra/docker-compose.yml up --build
+# или коротко:
+#   make up
+#
+# После старта:
+#   панель камер  — http://localhost:8003/
+#   эмулятор      — http://localhost:8002/ (переход на панель)
+#   backend API   — http://localhost:8000/docs
+#   ML-сервис     — http://localhost:8001/
+#
+# Контекст сборки — корень репозитория, поэтому dockerfile указывается от него.
 
 name: cheese-ripening
 
@@ -28,5 +36,151 @@ services:
       retries: 10
       start_period: 5s
 
+  backend:
+    build:
+      context: ..
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    init: true
+    environment:
+      # Внутри сети compose БД доступна по имени сервиса, а не по localhost.
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-cheese}:${POSTGRES_PASSWORD:-cheese_dev}@db:5432/${POSTGRES_DB:-cheese}
+      EMULATOR_URL: http://emulator:8002
+      ML_URL: http://ml:8001
+      TELEMETRY_WATCHDOG: ${TELEMETRY_WATCHDOG:-1}
+      ML_SCHEDULER: ${ML_SCHEDULER:-1}
+      ML_POLL_SECONDS: ${ML_POLL_SECONDS:-1}
+      ML_RETRY_SECONDS: ${ML_RETRY_SECONDS:-5}
+      ML_TIMEOUT_SECONDS: ${ML_TIMEOUT_SECONDS:-5}
+      ML_MIN_COVERAGE: ${ML_MIN_COVERAGE:-0.95}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      TZ: ${TZ:-Europe/Moscow}
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import json, sys, urllib.request
+          try:
+              body = json.load(urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=3))
+          except Exception:
+              sys.exit(1)
+          sys.exit(0 if body.get("db") == "ok" else 1)
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  ml:
+    build:
+      context: ..
+      dockerfile: ml/Dockerfile
+    restart: unless-stopped
+    init: true
+    environment:
+      # ML читает витрину признаков под ролью только для чтения.
+      ML_DATABASE_URL: postgresql+psycopg://${ML_DB_USER:-cheese_readonly}:${ML_DB_PASSWORD:-cheese_readonly_dev}@db:5432/${POSTGRES_DB:-cheese}
+      ML_MODEL_DIR: /app/ml/artifacts/runtime
+      ML_MIN_COVERAGE: ${ML_MIN_COVERAGE:-0.95}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      TZ: ${TZ:-Europe/Moscow}
+    ports:
+      - "${ML_PORT:-8001}:8001"
+    volumes:
+      # Обученная модель переживает пересоздание контейнера.
+      - cheese_ml_models:/app/ml/artifacts
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      # Проверяем живость процесса: /health требует модель и данные,
+      # поэтому до первого батча показаний он законно отвечает 503.
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import sys, urllib.request
+          try:
+              urllib.request.urlopen("http://127.0.0.1:8001/", timeout=3)
+          except Exception:
+              sys.exit(1)
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 300s
+
+  emulator:
+    build:
+      context: ..
+      dockerfile: emulator/Dockerfile
+    restart: unless-stopped
+    init: true
+    environment:
+      BACKEND_URL: http://backend:8000
+      # Это адрес в браузере пользователя, а не имя сервиса внутри Docker.
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:${FRONTEND_PORT:-8003}/}
+      EMULATOR_AUTO_START: ${EMULATOR_AUTO_START:-1}
+      EMULATOR_SECONDS_PER_MODEL_HOUR: ${EMULATOR_SECONDS_PER_MODEL_HOUR:-1.2}
+      EMULATOR_BATCH_MINUTES: ${EMULATOR_BATCH_MINUTES:-96}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      TZ: ${TZ:-Europe/Moscow}
+    ports:
+      - "${EMULATOR_PORT:-8002}:8002"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import sys, urllib.request
+          try:
+              urllib.request.urlopen("http://127.0.0.1:8002/health", timeout=3)
+          except Exception:
+              sys.exit(1)
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  frontend:
+    build:
+      context: ..
+      dockerfile: frontend/Dockerfile
+    restart: unless-stopped
+    init: true
+    environment:
+      BACKEND_URL: http://backend:8000
+      EMULATOR_URL: http://emulator:8002
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      TZ: ${TZ:-Europe/Moscow}
+    ports:
+      - "${FRONTEND_PORT:-8003}:8003"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import urllib.request
+          urllib.request.urlopen("http://127.0.0.1:8003/", timeout=3).close()
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
 volumes:
   cheese_pgdata:
+  cheese_ml_models:

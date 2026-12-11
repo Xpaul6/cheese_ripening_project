@@ -14,8 +14,7 @@ import httpx
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request
 from fastapi import Path as ApiPath
-from fastapi.responses import StreamingResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import RedirectResponse, StreamingResponse
 from pydantic import AwareDatetime, BaseModel, Field
 
 from emulator.autonomous import TelemetryState, make_live_batch
@@ -423,4 +422,6 @@ async def run_scenario(scenario: Scenario, request: Request):
         return result
 
 
-app.mount("/", StaticFiles(directory=ROOT / "control", html=True), name="control")
+@app.get("/", include_in_schema=False)
+async def dashboard():
+    return RedirectResponse(os.getenv("FRONTEND_URL", "http://localhost:8003/"))
