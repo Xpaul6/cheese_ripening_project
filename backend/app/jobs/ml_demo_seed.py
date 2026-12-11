@@ -1,5 +1,6 @@
 """Seed an explicitly synthetic, fully observed 10-day history for the integrated demo."""
 
+import argparse
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
@@ -14,9 +15,9 @@ from backend.app.models.telemetry import Alert, Camera, ModelClock, Reading, Reg
 NUMBER = "ДЕМО-ML-01"
 
 
-def seed(session_factory=Session) -> int:
+def seed(session_factory=Session, *, number=NUMBER) -> int:
     with session_factory.begin() as session:
-        existing = session.scalar(select(Batch).where(Batch.number == NUMBER))
+        existing = session.scalar(select(Batch).where(Batch.number == number))
         if existing:
             return existing.id
         camera = session.get_one(Camera, 2)
@@ -27,7 +28,7 @@ def seed(session_factory=Session) -> int:
         end = now.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
         start = end - timedelta(days=10)
         batch = Batch(
-            number=NUMBER,
+            number=number,
             cheese_type="Голландский",
             started_at=start,
             current_camera_id=2,
@@ -106,10 +107,13 @@ def seed(session_factory=Session) -> int:
 
 
 def main():
-    batch_id = seed()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--number", default=NUMBER)
+    args = parser.parse_args()
+    batch_id = seed(number=args.number)
     refresh_due_batches(batch_ids=[batch_id], force=True)
     print(
-        f"Партия {NUMBER}, id={batch_id}: создана синтетическая история 10 суток и запрошен прогноз."
+        f"Партия {args.number}, id={batch_id}: создана синтетическая история 10 суток и запрошен прогноз."
     )
 
 

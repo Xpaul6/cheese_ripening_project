@@ -71,9 +71,13 @@ def refresh_due_batches(
                 query = select(Batch.id).where(Batch.status == "active")
                 if batch_ids is not None:
                     query = query.where(Batch.id.in_(batch_ids))
-                ids = list(session.scalars(query.order_by(Batch.id)))
+                ids = list(session.scalars(query.order_by(Batch.id.desc())))
                 session.commit()
                 for batch_id in ids:
+                    # Aggregating a long-lived batch can cross a model midnight.
+                    # Each following batch must use the current committed clock.
+                    now = session.get_one(ModelClock, 1, populate_existing=True).model_now
+                    today = now.astimezone(UTC).date()
                     batch = session.get(Batch, batch_id)
                     state = session.get(PredictionState, batch_id)
                     if state and state.feature_date == today and not force:

@@ -103,6 +103,11 @@ def aggregate_daily_features(
                 },
             )
         )
+        if missing_days:
+            return False, (
+                f"Не хватает телеметрии за {date}: нужно не менее "
+                f"{min_coverage:.0%} пригодных минут каждого дня."
+            )
         date += timedelta(days=1)
     if missing_days:
         return False, (
