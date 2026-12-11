@@ -17,6 +17,8 @@ def benchmark(model_dir, csv_path, *, independent=False):
     csv_path = Path(csv_path)
     data_hash = hashlib.sha256(csv_path.read_bytes()).hexdigest()
     same_source = data_hash == model.info["data_sha256"]
+    if data_hash == model.info.get("risk_training", {}).get("data_sha256"):
+        raise ValueError("Нельзя использовать обучающие партии риска как independent-тест")
     if independent == same_source:
         raise ValueError(
             "Для нового независимого датасета задайте --independent; для исходного — не задавайте"

@@ -341,6 +341,34 @@ baseline также настроен по CV. Дополнительная пр�
 
 ## Проверки и CI
 
+Классификатор можно дообучить отдельно от прогноза срока:
+
+```powershell
+python -m ml.risk_training --parent ml/artifacts/advanced-20261210 --data data/risk/training.csv --output ml/artifacts/risk-refined
+python -m ml.promotion --candidate ml/artifacts/risk-refined --parent ml/artifacts/advanced-20261210 --baseline ml/artifacts/quality-baseline-20261210 --data data/risk/confirmation.csv --output data/risk/promotion.json --record
+```
+
+Новый обучающий набор риска должен быть независимым от прежних экспериментов.
+Используются пять возрастов, grouped CV и отдельные 20 % партий для temperature
+scaling. Регрессор срока сохраняется без переобучения. Проверка promotion требует
+минимум 300 новых завершённых партий с отдельным пространством ID. До просмотра
+результатов зафиксированы условия: прирост F1 минимум 0.01 относительно обоих
+эталонов, положительная нижняя граница парного bootstrap-интервала, контроль
+высокого риска, всех возрастов, log loss, Brier и ошибки срока. Отклонённый кандидат
+не следует подключать к сервису. Benchmark запрещает выдавать источник обучения
+риска за независимую проверку.
+
+Проверка 11.12.2026: риск обучен на 4 500 новых партиях `varied`, seed 873601,
+ID +100000. Подтверждение — 1 500 партий seed 161803, ID +200000.
+Macro-F1 в возрасте 30 суток: baseline 0.8271, прежний ансамбль 0.8324,
+новый 0.8537; log loss: 0.3475 / 0.3351 / 0.3057. Парный 95%-интервал
+прироста F1 к прежнему ансамблю: [0.0034, 0.0382]. Все условия promotion пройдены.
+Полный отчёт — [model_info.json](artifacts/risk-refined-20261211/model_info.json).
+Локальная конфигурация подключена к `ml/artifacts/risk-refined-20261211`.
+В основной панели камера 2 → **ДЕМО-ML-РИСК** показывает новый прогноз.
+Создать отдельную партию можно через `python -m backend.app.jobs.ml_demo_seed --number ДЕМО-ML-РИСК`.
+Качество подтверждено только на синтетике, не на реальном производстве.
+
 ```bash
 python -m pytest ml/tests
 python -m ruff check ml emulator/generator.py

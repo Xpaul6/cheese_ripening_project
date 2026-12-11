@@ -136,3 +136,20 @@ def test_metadata_detects_incompatible_feature_order(advanced_artifact, tmp_path
     path.write_text(json.dumps(info), encoding="utf-8")
     with pytest.raises(ValueError, match="Несовместимая"):
         PredictionModel(target)
+
+
+def test_refine_risk_preserves_readiness_and_blocks_training_benchmark(advanced_artifact, tmp_path):
+    from ml.risk_training import refine_risk
+
+    output, data = advanced_artifact
+    source = tmp_path / "risk.csv"
+    generate_batches(90, 529).to_csv(source, index=False)
+    refined = refine_risk(
+        output, source, tmp_path / "refined", members=2, tune=False, n_estimators=8
+    )
+    old, new = PredictionModel(output), PredictionModel(refined)
+    features = build_advanced_features(data).iloc[:10][ADVANCED_FEATURES]
+    np.testing.assert_array_equal(old.regressor.predict(features), new.regressor.predict(features))
+    assert np.isfinite(new.classifier.predict_proba(features)).all()
+    with pytest.raises(ValueError, match="обучающие партии риска"):
+        benchmark(refined, source, independent=True)
