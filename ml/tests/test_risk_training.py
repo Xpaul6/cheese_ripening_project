@@ -1,6 +1,8 @@
 import numpy as np
+import pytest
 
 from ml.promotion import assess, paired_f1_interval
+from ml.risk_training import select_parameters
 
 
 def test_paired_bootstrap_detects_clear_gain():
@@ -12,6 +14,12 @@ def test_paired_bootstrap_detects_clear_gain():
 def test_paired_bootstrap_identical_predictions():
     truth = np.array(["low", "medium", "high"] * 20)
     assert paired_f1_interval(truth, truth, truth, repeats=20) == [0, 0]
+
+
+@pytest.mark.parametrize("floor", [0, -0.1, 1.1, float("nan")])
+def test_invalid_high_recall_floor_rejected_before_training(floor):
+    with pytest.raises(ValueError, match="high_recall_floor"):
+        select_parameters(None, {}, high_recall_floor=floor)
 
 
 def test_high_risk_regression_at_late_age_blocks_promotion():

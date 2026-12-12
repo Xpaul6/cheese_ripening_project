@@ -50,3 +50,51 @@ def test_old_approval_does_not_become_new_approval(tmp_path):
     with pytest.raises(ValueError, match="approval"):
         verify_manifest(tmp_path)
     assert verify_manifest(tmp_path, require_approved=False)
+
+
+def test_approved_loader_checks_manifest_before_joblib(tmp_path, monkeypatch):
+    import joblib
+
+    from ml.serve.model import PredictionModel
+
+    monkeypatch.setenv("ML_ARTIFACT_MODE", "approved")
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Unverified weights must never reach joblib.load")
+
+    monkeypatch.setattr(joblib, "load", forbidden)
+    with pytest.raises(FileNotFoundError):
+        PredictionModel(tmp_path)
+
+
+def test_approved_package_serves_http(model_dir, tmp_path, monkeypatch, snapshot):
+    import shutil
+
+    from fastapi.testclient import TestClient
+
+    from ml.serve.app import create_app
+    from ml.serve.repository import CsvRepository
+
+    target = tmp_path / "package"
+    shutil.copytree(model_dir, target)
+    path = target / "model_info.json"
+    info = json.loads(path.read_text(encoding="utf-8"))
+    # Fixture report exercises packaging, not statistical model approval.
+    info["promotion"] = {
+        "status": "passed",
+        "rules_version": 2,
+        "checks": {
+            "parent": dict.fromkeys(REQUIRED_RISK_CHECKS, True),
+            "baseline": dict.fromkeys(REQUIRED_RISK_CHECKS, True),
+            "readiness": {"mae_unchanged": True},
+        },
+    }
+    path.write_text(json.dumps(info), encoding="utf-8")
+    create_manifest(target)
+    csv = tmp_path / "snapshot.csv"
+    snapshot.to_csv(csv, index=False)
+    monkeypatch.setenv("ML_ARTIFACT_MODE", "approved")
+    with TestClient(create_app(target, CsvRepository(csv))) as client:
+        assert client.get("/health").status_code == 200
+        assert client.post("/predict", json={"batch_ids": [1]}).status_code == 200
+        assert client.get("/model/info").json()["version"] == info["version"]

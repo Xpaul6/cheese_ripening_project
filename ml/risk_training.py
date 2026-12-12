@@ -11,7 +11,7 @@ import joblib
 import numpy as np
 import pandas as pd
 from lightgbm import LGBMClassifier
-from sklearn.metrics import f1_score, log_loss
+from sklearn.metrics import f1_score, log_loss, recall_score
 from sklearn.model_selection import StratifiedKFold, train_test_split
 
 from ml.advanced_features import ADVANCED_FEATURES, build_advanced_features
@@ -31,13 +31,27 @@ CANDIDATES = [
 ]
 
 
-def select_parameters(rows, base_params, *, seed=42, candidates=None):
+def select_parameters(rows, base_params, *, seed=42, candidates=None, high_recall_floor=None):
+    if high_recall_floor is not None and not 0 < high_recall_floor <= 1:
+        raise ValueError("high_recall_floor должен быть в диапазоне (0, 1]")
     batches = rows.groupby("batch_id").risk_level.first()
     folds = list(StratifiedKFold(3, shuffle=True, random_state=seed).split(batches.index, batches))
     trials = []
-    for candidate in CANDIDATES if candidates is None else candidates:
+    choices = CANDIDATES if candidates is None else candidates
+    if high_recall_floor is not None and candidates is None:
+        choices = [
+            dict(
+                n_estimators=trees,
+                num_leaves=leaves,
+                reg_lambda=5,
+                class_weight={"low": 1.0, "medium": 1.0, "high": weight},
+            )
+            for trees, leaves in [(120, 7), (250, 15)]
+            for weight in [1.1, 1.25, 1.5]
+        ]
+    for candidate in choices:
         params = {**base_params, **candidate}
-        fold_scores, fold_losses = [], []
+        fold_scores, fold_losses, fold_high_recalls = [], [], []
         for fit, valid in folds:
             training = rows[rows.batch_id.isin(batches.index[fit])]
             validation = rows[rows.batch_id.isin(batches.index[valid])]
@@ -48,6 +62,18 @@ def select_parameters(rows, base_params, *, seed=42, candidates=None):
                 sample_weight=batch_weights(training),
             )
             predictions = model.predict(validation[ADVANCED_FEATURES])
+            late = validation.age_days.to_numpy() == 42
+            fold_high_recalls.append(
+                float(
+                    recall_score(
+                        validation.loc[late, "risk_level"],
+                        predictions[late],
+                        labels=["high"],
+                        average="macro",
+                        zero_division=0,
+                    )
+                )
+            )
             age_scores = [
                 f1_score(
                     validation.loc[validation.age_days == age, "risk_level"],
@@ -74,22 +100,42 @@ def select_parameters(rows, base_params, *, seed=42, candidates=None):
                 "fold_macro_f1_mean_ages": fold_scores,
                 "mean_macro_f1": float(np.mean(fold_scores)),
                 "mean_log_loss": float(np.mean(fold_losses)),
+                "fold_high_recall_age42": fold_high_recalls,
+                "mean_high_recall_age42": float(np.mean(fold_high_recalls)),
             }
         )
         print(f"Risk CV {len(trials)}: F1={trials[-1]['mean_macro_f1']:.4f}", flush=True)
     if not trials:
         raise ValueError("Нет кандидатов для классификатора")
-    best = min(trials, key=lambda t: (-t["mean_macro_f1"], t["mean_log_loss"]))
+    eligible = [
+        t
+        for t in trials
+        if high_recall_floor is None or t["mean_high_recall_age42"] >= high_recall_floor
+    ]
+    if not eligible:
+        raise ValueError("Ни один кандидат не достиг порога high recall на CV")
+    best = min(eligible, key=lambda t: (-t["mean_macro_f1"], t["mean_log_loss"]))
     return best["params"], {
         "strategy": "stratified_group_cv_multi_age",
         "selection_scope": "risk_fit_batches_only",
         "ages": AGES,
         "fold_validation_batch_ids": [sorted(map(int, batches.index[v])) for _, v in folds],
         "trials": trials,
+        "high_recall_age42_floor": high_recall_floor,
     }
 
 
-def refine_risk(parent_dir, csv_path, output, *, seed=42, members=5, tune=True, n_estimators=250):
+def refine_risk(
+    parent_dir,
+    csv_path,
+    output,
+    *,
+    seed=42,
+    members=5,
+    tune=True,
+    n_estimators=250,
+    high_recall_floor=None,
+):
     parent_dir, csv_path, output = map(Path, (parent_dir, csv_path, output))
     if output.exists():
         raise FileExistsError(f"Каталог модели уже существует: {output}")
@@ -137,7 +183,9 @@ def refine_risk(parent_dir, csv_path, output, *, seed=42, members=5, tune=True, 
     )
     selection = None
     if tune:
-        params, selection = select_parameters(fit, params, seed=seed)
+        params, selection = select_parameters(
+            fit, params, seed=seed, high_recall_floor=high_recall_floor
+        )
     models = []
     for i in range(members):
         model = LGBMClassifier(objective="multiclass", **{**params, "random_state": seed + 101 * i})
@@ -195,8 +243,18 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--members", type=int, default=5)
+    parser.add_argument("--high-recall-floor", type=float)
     args = parser.parse_args()
-    print(refine_risk(args.parent, args.data, args.output, seed=args.seed, members=args.members))
+    print(
+        refine_risk(
+            args.parent,
+            args.data,
+            args.output,
+            seed=args.seed,
+            members=args.members,
+            high_recall_floor=args.high_recall_floor,
+        )
+    )
 
 
 if __name__ == "__main__":
