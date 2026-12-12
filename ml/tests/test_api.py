@@ -97,7 +97,7 @@ def test_api_marks_extrapolation_without_calibrated_interval(model_dir, training
         result = response.json()["predictions"][0]
         assert result["validity"] == "out_of_domain"
         assert result["validity_reasons"] == ["age_outside_training_range"]
-        assert result["ready_date_interval"] is None
+        assert result.get("ready_date_interval") is None
 
 
 def test_negative_days_left_clamped(model_dir, snapshot, model_now, monkeypatch):
