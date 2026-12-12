@@ -3,6 +3,7 @@ name: Docker stack
 on:
   pull_request:
     paths:
+      - "docs/Arch.md"
       - "backend/**"
       - "emulator/**"
       - "frontend/**"

@@ -3,6 +3,7 @@ name: Backend
 on:
   pull_request:
     paths:
+      - "docs/Arch.md"
       - "backend/**"
       - "docs/api/**"
       - "tests/fixtures/**"
