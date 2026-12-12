@@ -3,6 +3,7 @@ name: Frontend
 on:
   pull_request:
     paths:
+      - "docs/Arch.md"
       - "frontend/**"
       - ".github/workflows/frontend.yml"
       - "Makefile"
