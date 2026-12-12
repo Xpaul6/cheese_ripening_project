@@ -18,8 +18,14 @@ from ml.advanced_features import (
     build_advanced_features,
 )
 from ml.artifact_manifest import verify_manifest
+from ml.directional_features import (
+    DIRECTIONAL_FEATURES,
+    DIRECTIONAL_LABELS,
+    DIRECTIONAL_UNITS,
+    build_directional_features,
+)
 from ml.ensemble import RiskEnsemble
-from ml.features import FEATURES, LABELS, RISK_LEVELS, SCHEMA_VERSION, UNITS, build_features
+from ml.features import FEATURES, LABELS, RISK_LEVELS, UNITS, build_features
 from ml.prediction_validity import validity_fields
 
 
@@ -33,19 +39,27 @@ class PredictionModel:
         self.info = json.loads((directory / "model_info.json").read_text(encoding="utf-8"))
         bundle = joblib.load(directory / "models.joblib")
         schema = bundle["feature_schema_version"]
-        self.features = ADVANCED_FEATURES if schema == 2 else FEATURES
+        schemas = {
+            1: (FEATURES, build_features, LABELS, UNITS),
+            2: (ADVANCED_FEATURES, build_advanced_features, ADVANCED_LABELS, ADVANCED_UNITS),
+            3: (
+                DIRECTIONAL_FEATURES,
+                build_directional_features,
+                DIRECTIONAL_LABELS,
+                DIRECTIONAL_UNITS,
+            ),
+        }
+        if schema not in schemas:
+            raise ValueError("Несовместимая версия признаков; требуется переобучение")
+        self.features, self.build_features, self.labels, self.units = schemas[schema]
         if (
-            schema not in (SCHEMA_VERSION, 2)
-            or bundle["features"] != self.features
+            bundle["features"] != self.features
             or self.info["features"] != self.features
             or self.info["feature_schema_version"] != schema
         ):
             raise ValueError("Несовместимая версия признаков; требуется переобучение")
         self.regressor = bundle["regressor"]
         self.classifier = bundle["classifier"]
-        self.build_features = build_advanced_features if schema == 2 else build_features
-        self.labels = ADVANCED_LABELS if schema == 2 else LABELS
-        self.units = ADVANCED_UNITS if schema == 2 else UNITS
         self.classes = list(self.classifier.classes_)
         if set(self.classes) != set(RISK_LEVELS):
             raise ValueError("В модели должны быть все три класса риска")

@@ -15,6 +15,14 @@ DAILY_QUERY = text("""
                         THEN 1 ELSE 0 END) AS temp_out,
                MAX(CASE WHEN r.humidity < g.rh_min OR r.humidity > g.rh_max
                         THEN 1 ELSE 0 END) AS rh_out,
+               MAX(CASE WHEN r.temperature > g.temp_max THEN 1 ELSE 0 END) AS hours_hot,
+               MAX(CASE WHEN r.temperature < g.temp_min THEN 1 ELSE 0 END) AS hours_cold,
+               MAX(CASE WHEN r.humidity < g.rh_min THEN 1 ELSE 0 END) AS hours_dry,
+               MAX(CASE WHEN r.humidity > g.rh_max THEN 1 ELSE 0 END) AS hours_wet,
+               MAX(GREATEST(r.temperature-g.temp_max, 0)) AS degree_hours_hot,
+               MAX(GREATEST(g.temp_min-r.temperature, 0)) AS degree_hours_cold,
+               MAX(GREATEST(g.rh_min-r.humidity, 0)) AS rh_point_hours_dry,
+               MAX(GREATEST(r.humidity-g.rh_max, 0)) AS rh_point_hours_wet,
                MAX(GREATEST(g.temp_min-r.temperature, r.temperature-g.temp_max, 0)) AS deviation
         FROM readings r
         JOIN LATERAL (
@@ -32,6 +40,14 @@ DAILY_QUERY = text("""
     )
     SELECT (date_trunc('day',minute AT TIME ZONE 'UTC') + INTERVAL '1 day')::date AS date,
            COUNT(*) AS observed_minutes, SUM(temp_out)/60.0 AS hours_out_temp,
+           SUM(hours_hot)/60.0 AS hours_hot,
+           SUM(hours_cold)/60.0 AS hours_cold,
+           SUM(hours_dry)/60.0 AS hours_dry,
+           SUM(hours_wet)/60.0 AS hours_wet,
+           SUM(degree_hours_hot)/60.0 AS degree_hours_hot,
+           SUM(degree_hours_cold)/60.0 AS degree_hours_cold,
+           SUM(rh_point_hours_dry)/60.0 AS rh_point_hours_dry,
+           SUM(rh_point_hours_wet)/60.0 AS rh_point_hours_wet,
            SUM(rh_out)/60.0 AS hours_out_rh, MAX(deviation) AS max_deviation
     FROM minutes GROUP BY 1 ORDER BY 1
 """)
@@ -88,6 +104,14 @@ def aggregate_daily_features(
             age_days=(date - started.date()).days,
             hours_out_temp=float(row.get("hours_out_temp", 0)),
             hours_out_rh=float(row.get("hours_out_rh", 0)),
+            hours_hot=float(row.get("hours_hot", 0)),
+            hours_cold=float(row.get("hours_cold", 0)),
+            hours_dry=float(row.get("hours_dry", 0)),
+            hours_wet=float(row.get("hours_wet", 0)),
+            degree_hours_hot=float(row.get("degree_hours_hot", 0)),
+            degree_hours_cold=float(row.get("degree_hours_cold", 0)),
+            rh_point_hours_dry=float(row.get("rh_point_hours_dry", 0)),
+            rh_point_hours_wet=float(row.get("rh_point_hours_wet", 0)),
             max_deviation=float(row.get("max_deviation", 0)),
             crit_alerts=int(critical.get(date, 0)),
             mass_loss_pct=max(0.0, 100 * (1 - mass / batch.initial_mass)),

@@ -88,7 +88,7 @@ serve-ml: ## Запустить ML (задайте ML_MODEL_DIR и источн�
 	$(PYTHON) -m uvicorn ml.serve.app:app --port 8001
 
 lint-ml: ## Линт ML и офлайн-генератора
-	$(PYTHON) -m ruff check ml emulator/generator.py
+	$(PYTHON) -m ruff check ml emulator/generator.py emulator/directional.py
 
 lint: ## Проверить код backend, эмулятора, frontend и ML
 	$(PYTHON) -m ruff check backend emulator ml frontend infra/smoke.py
