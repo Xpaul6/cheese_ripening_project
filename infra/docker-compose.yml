@@ -86,7 +86,8 @@ services:
     environment:
       # ML читает витрину признаков под ролью только для чтения.
       ML_DATABASE_URL: postgresql+psycopg://${ML_DB_USER:-cheese_readonly}:${ML_DB_PASSWORD:-cheese_readonly_dev}@db:5432/${POSTGRES_DB:-cheese}
-      ML_MODEL_DIR: /app/ml/artifacts/runtime
+      ML_MODEL_DIR: ${ML_CONTAINER_MODEL_DIR:-/app/ml/artifacts/runtime}
+      ML_ARTIFACT_MODE: ${ML_ARTIFACT_MODE:-demo}
       ML_MIN_COVERAGE: ${ML_MIN_COVERAGE:-0.95}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       TZ: ${TZ:-Europe/Moscow}

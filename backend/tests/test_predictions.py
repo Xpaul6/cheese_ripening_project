@@ -60,6 +60,28 @@ def prediction(batch_id, now):
     }
 
 
+def test_validity_interval_survives_sql_and_card(client, db_sessions):
+    batch_id = history(db_sessions)
+    now = START + timedelta(days=2, hours=2)
+    raw = prediction(batch_id, now)
+    raw.update(
+        validity="in_domain",
+        validity_reasons=[],
+        ready_date_interval={
+            "lower": (now.date() + timedelta(days=3)).isoformat(),
+            "upper": (now.date() + timedelta(days=8)).isoformat(),
+            "confidence": 0.9,
+            "method": "split_conformal_max_residual_per_batch",
+            "scope": "simultaneous_ages_7_42",
+        },
+    )
+    refresh_due_batches(db_sessions, predictor=lambda _: (raw, "interval-test"))
+    card = client.get(f"/api/v1/batches/{batch_id}").json()
+    assert card["prediction_status"] == "ready"
+    assert card["prediction"]["validity"] == "in_domain"
+    assert card["prediction"]["ready_date_interval"] == raw["ready_date_interval"]
+
+
 def test_daily_features_exclude_anomalies_and_use_known_mass(client, db_sessions):
     batch_id = history(db_sessions)
     with db_sessions.begin() as session:

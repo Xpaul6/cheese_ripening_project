@@ -663,6 +663,17 @@ function renderBatch(data) {
             ],
           ),
           fact("Расчёт на · UTC", date(prediction.computed_at)),
+          fact("Применимость", {
+            in_domain: "Возраст в проверенном диапазоне",
+            out_of_domain: "Возраст вне обученного диапазона — экстраполяция",
+            unknown: "Область применимости не подтверждена",
+          }[prediction.validity || "unknown"]),
+          ...["low", "medium", "high"].map((level) =>
+            fact(`Вероятность: ${{low:"низкий", medium:"средний", high:"высокий"}[level]} риск`,
+              `${num((prediction.probabilities?.[level] || 0) * 100, 1)} %`)),
+          fact("Диапазон готовности", prediction.ready_date_interval
+            ? `${day(prediction.ready_date_interval.lower)} — ${day(prediction.ready_date_interval.upper)} · номинальное покрытие ${num(prediction.ready_date_interval.confidence * 100)} % для траектории сопоставимых партий`
+            : "Калиброванный диапазон недоступен"),
         ]
       : []),
   );

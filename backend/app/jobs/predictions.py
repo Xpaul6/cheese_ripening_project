@@ -113,6 +113,11 @@ def refresh_due_batches(
                         ):
                             raise ValueError("ML вернул прогноз для другого модельного времени")
                         values = result.model_dump(exclude={"days_left"}, mode="python")
+                        values["ready_date_interval"] = (
+                            result.ready_date_interval.model_dump(mode="json")
+                            if result.ready_date_interval
+                            else None
+                        )
                         values["top_factors"] = [
                             factor.model_dump(exclude_none=True) for factor in result.top_factors
                         ]

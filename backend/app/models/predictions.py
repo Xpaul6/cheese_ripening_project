@@ -35,6 +35,9 @@ class Prediction(Base):
     probabilities: Mapped[dict] = mapped_column(JSON)
     top_factors: Mapped[list] = mapped_column(JSON)
     model_version: Mapped[str]
+    validity: Mapped[str] = mapped_column(default="unknown", server_default="unknown")
+    validity_reasons: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
+    ready_date_interval: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
 class PredictionState(Base):

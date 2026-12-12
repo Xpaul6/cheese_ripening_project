@@ -2,6 +2,7 @@
 
 import json
 import math
+import os
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -16,12 +17,19 @@ from ml.advanced_features import (
     ADVANCED_UNITS,
     build_advanced_features,
 )
+from ml.artifact_manifest import verify_manifest
 from ml.ensemble import RiskEnsemble
 from ml.features import FEATURES, LABELS, RISK_LEVELS, SCHEMA_VERSION, UNITS, build_features
+from ml.prediction_validity import validity_fields
 
 
 class PredictionModel:
     def __init__(self, directory: Path):
+        mode = os.getenv("ML_ARTIFACT_MODE", "demo")
+        if mode not in ("demo", "approved"):
+            raise ValueError("ML_ARTIFACT_MODE must be demo or approved")
+        if mode == "approved":
+            verify_manifest(directory)
         self.info = json.loads((directory / "model_info.json").read_text(encoding="utf-8"))
         bundle = joblib.load(directory / "models.joblib")
         schema = bundle["feature_schema_version"]
@@ -114,6 +122,7 @@ class PredictionModel:
             result.append(
                 {
                     "batch_id": batch_id,
+                    **validity_fields(self.info, int(row.age_days), float(ages[i]), now_ts.date()),
                     "computed_at": now_ts.isoformat(),
                     "ready_date": (now_ts.date() + timedelta(days=days_left)).isoformat(),
                     "days_left": days_left,
