@@ -44,6 +44,7 @@ def main():
         env = dict(
             os.environ,
             ML_MODEL_DIR=str(model_dir),
+            ML_ARTIFACT_MODE="demo",
             ML_FEATURES_CSV=str(snapshot),
             ML_OUTCOMES_CSV=str(source),
             ML_MODEL_NOW="2025-02-14T00:00:00Z",

@@ -82,6 +82,26 @@ def test_validity_interval_survives_sql_and_card(client, db_sessions):
     assert card["prediction"]["ready_date_interval"] == raw["ready_date_interval"]
 
 
+def test_card_snapshot_does_not_block_clock_updates(client, db_sessions, monkeypatch):
+    from backend.app.api import batches
+
+    batch_id = history(db_sessions)
+    original = batches.details
+
+    def read_card(session, batch, now):
+        with db_sessions.begin() as writer:
+            writer.execute(text("SET LOCAL lock_timeout='200ms'"))
+            writer.get_one(ModelClock, 1, with_for_update=True).model_now = now + timedelta(
+                minutes=1
+            )
+        # Repeatable read retains the original clock without locking its writer.
+        assert session.get_one(ModelClock, 1, populate_existing=True).model_now == now
+        return original(session, batch, now)
+
+    monkeypatch.setattr(batches, "details", read_card)
+    assert client.get(f"/api/v1/batches/{batch_id}").status_code == 200
+
+
 def test_daily_features_exclude_anomalies_and_use_known_mass(client, db_sessions):
     batch_id = history(db_sessions)
     with db_sessions.begin() as session:
@@ -146,6 +166,8 @@ def test_refresh_is_daily_and_preserves_last_good_forecast(client, db_sessions):
     card = client.get(f"/api/v1/batches/{batch_id}").json()
     assert card["prediction_status"] == "ready"
     assert card["prediction"]["model_version"] == "test-model"
+    assert card["prediction"]["validity"] == "unknown"
+    assert card["prediction"]["ready_date_interval"] is None
     assert card["prediction"]["days_left"] == 5
     with db_sessions.begin() as session:
         session.get_one(ModelClock, 1).model_now = now + timedelta(days=1)

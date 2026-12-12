@@ -43,6 +43,7 @@ def db_sessions():
 
 @pytest.fixture
 def client(db_sessions, monkeypatch):
+    monkeypatch.setenv("ML_ARTIFACT_MODE", "demo")
     with db_sessions.begin() as session:
         session.execute(
             text(

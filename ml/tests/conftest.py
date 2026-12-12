@@ -10,6 +10,11 @@ from ml.serve.repository import CsvRepository
 from ml.train import train
 
 
+@pytest.fixture(autouse=True)
+def isolate_artifact_mode(monkeypatch):
+    monkeypatch.setenv("ML_ARTIFACT_MODE", "demo")
+
+
 @pytest.fixture(scope="session")
 def training_data():
     return generate_batches(30, seed=17)
