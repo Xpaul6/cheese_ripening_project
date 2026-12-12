@@ -46,7 +46,20 @@ def main():
     parser.add_argument(
         "--small-model", action="store_true", help="CI: train a 30-batch fixture before startup"
     )
+    parser.add_argument(
+        "--approved-package",
+        type=Path,
+        help="Install and exercise an actual approved package in the isolated volume",
+    )
     args = parser.parse_args()
+    expected_manifest = None
+    if args.small_model and args.approved_package:
+        parser.error("--small-model and --approved-package are mutually exclusive")
+    if args.approved_package:
+        from ml.artifact_manifest import verify_manifest
+
+        expected_manifest = verify_manifest(args.approved_package)
+        args.approved_package = args.approved_package.resolve()
     project = "cheese-smoke-" + uuid.uuid4().hex[:8]
     names = ["POSTGRES_PORT", "BACKEND_PORT", "ML_PORT", "EMULATOR_PORT", "FRONTEND_PORT"]
     ports = dict(zip(names, free_ports(len(names)), strict=True))
@@ -55,7 +68,7 @@ def main():
     ml = f"http://127.0.0.1:{ports['ML_PORT']}"
     # Use the example, never the developer's credentials, .env, project or volumes.
     env = {k: v for k, v in os.environ.items() if not k.startswith("COMPOSE_")}
-    for line in (ROOT / ".env.example").read_text().splitlines():
+    for line in (ROOT / ".env.example").read_text(encoding="utf-8").splitlines():
         if line and not line.startswith("#") and "=" in line:
             env.pop(line.split("=", 1)[0], None)
     env.pop("FRONTEND_URL", None)
@@ -63,7 +76,7 @@ def main():
     env["FRONTEND_URL"] = base + "/"
     with tempfile.TemporaryDirectory(prefix="cheese-compose-") as temporary:
         env_file = Path(temporary) / ".env"
-        env_file.write_text((ROOT / ".env.example").read_text())
+        env_file.write_text((ROOT / ".env.example").read_text(encoding="utf-8"), encoding="utf-8")
         compose = [
             "docker",
             "compose",
@@ -82,6 +95,32 @@ def main():
         try:
             run("config", "--quiet")
             run("build")
+            if args.approved_package:
+                # Empty approved volume must fail rather than silently train a baseline.
+                failed = subprocess.run(
+                    [*compose, "run", "--rm", "--no-deps", "-e", "ML_ARTIFACT_MODE=approved", "ml"],
+                    cwd=ROOT,
+                    env=env,
+                )
+                assert failed.returncode != 0, "Empty approved package unexpectedly started"
+                run(
+                    "run",
+                    "--rm",
+                    "--no-deps",
+                    "--volume",
+                    f"{args.approved_package}:/package:ro",
+                    "--entrypoint",
+                    "python",
+                    "ml",
+                    "-c",
+                    "from pathlib import Path; import shutil; "
+                    "from ml.artifact_manifest import verify_manifest; "
+                    "verify_manifest('/package'); "
+                    "target=Path('/app/ml/artifacts/runtime'); target.mkdir(parents=True,exist_ok=True); "
+                    "[shutil.copy2(Path('/package')/name,target/name) for name in "
+                    "['models.joblib','model_info.json','manifest.json']]; verify_manifest(target)",
+                )
+                env["ML_ARTIFACT_MODE"] = "approved"
             if args.small_model:
                 # The production entrypoint reuses the saved fixture; no full training in CI.
                 run(
@@ -129,6 +168,11 @@ def main():
                     raise AssertionError(f"ML forecast not ready: {details['prediction_message']}")
                 time.sleep(1)
             assert details["prediction"]["model_version"] != "unknown"
+            if expected_manifest:
+                assert details["prediction"]["model_version"] == expected_manifest["model_version"]
+                assert request(ml, "/model/info")["version"] == expected_manifest["model_version"]
+                assert details["prediction"]["validity"] == "in_domain"
+                assert details["prediction"]["ready_date_interval"] is not None
             assert len(details["prediction"]["top_factors"]) == 3
             assert request(ml, "/health")["status"] == "ok"
             request(base, f"/api/v1/batches/{batch_id}/mass-checks", {"mass": 13.5})
@@ -150,6 +194,9 @@ def main():
             details = request(base, f"/api/v1/batches/{batch_id}")
             assert details["number"] == "ДЕМО-ML-01" and details["mass_loss_pct"] == mass_loss
             assert details["prediction"], "Stored prediction lost on restart"
+            if expected_manifest:
+                assert details["prediction"]["model_version"] == expected_manifest["model_version"]
+                assert request(ml, "/model/info")["version"] == expected_manifest["model_version"]
             alert = next(a for a in request(base, "/api/v1/alerts") if a["id"] == alert_id)
             assert alert["status"] == "closed"
             assert any(c["text"] == comment for c in alert["comments"])

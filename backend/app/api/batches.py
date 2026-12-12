@@ -67,7 +67,9 @@ def create_batch(payload: BatchCreate) -> BatchDetails:
 @router.get("/batches/{batch_id}", responses={404: {"model": ErrorOut}})
 def get_batch(batch_id: BatchId, background_tasks: BackgroundTasks) -> BatchDetails:
     with Session.begin() as session:
-        clock = session.get_one(ModelClock, 1, with_for_update={"read": True})
+        # A consistent read snapshot must not lock the clock while history is rendered.
+        session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+        clock = session.get_one(ModelClock, 1)
         batch = session.get(Batch, batch_id)
         if batch is None:
             raise HTTPException(404, "Партия не найдена")

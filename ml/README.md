@@ -1,5 +1,70 @@
 # ML-сервис
 
+Первый релиз надёжного контура добавляет `ML_ARTIFACT_MODE=demo|approved`.
+`demo` сохраняет учебный запуск. `approved` до загрузки joblib проверяет
+manifest, SHA256 обоих файлов, версию модели и допуск по текущей версии правил.
+Manifest создаётся после окончательной записи результатов:
+`python -m ml.artifact_manifest create <каталог>`; проверяется командой
+`python -m ml.artifact_manifest verify <каталог>`. Создание manifest само по себе
+не выдаёт допуска. Старый отчёт v1 не является допуском v2; текущий исторический
+кандидат не прошёл бы новое требование `high` на всех возрастах против baseline.
+
+Для подбора классификатора с ограничением recall на 42-е сутки доступен
+`ml.risk_training --high-recall-floor 0.96`. Порог применяется к CV внутри
+обучающих партий, не к финальному тесту. Среди кандидатов сравниваются веса
+класса high; выбирается максимальный средний F1 только среди достигших порога.
+Если подходящих вариантов нет, обучение завершается ошибкой. Итоговый кандидат
+всё равно должен пройти неизменённый `ml.promotion` на новом независимом наборе:
+успех подбора на CV не является допуском.
+
+Кандидат `ml/artifacts/reliability-20261212` прошёл допуск v2 на 2000 новых
+партиях varied (seed 27182818, ID +400000). Обучающий источник риска — 4500
+партий seed 873601; параметры выбраны по CV, вес high=1.5.
+Macro-F1 на 30-е сутки: 0.8546 / 0.8376 / 0.8350 (кандидат / прежний ансамбль /
+baseline). Recall high на 42-е сутки: 0.9654 / 0.9224 / 0.9591. Контроль всех
+возрастов пройден; регрессор срока сохранён. Веса и manifest остаются вне git.
+Проверка пакета: `python -m infra.smoke --approved-package ml/artifacts/reliability-20261212`.
+Она использует отдельные порты/volumes и проверяет отказ без пакета, установку,
+SQL-прогноз и сохранение версии после пересоздания контейнеров. Флаг несовместим
+с `--small-model`; CI продолжает использовать малую учебную фикстуру.
+
+Восстановление пакета из чистого checkout: сначала выполните приведённый ниже
+бенчмарк на 900 партиях, создав каталоги `quality-baseline` и `advanced`, затем:
+
+```powershell
+python -m emulator.generator --profile varied --batches 4500 --seed 873601 --id-offset 100000 --output data/risk/training.csv --snapshot-output data/risk/current.csv
+python -m ml.risk_training --parent ml/artifacts/advanced --data data/risk/training.csv --output ml/artifacts/my-release --high-recall-floor 0.96
+python -m emulator.generator --profile varied --batches 2000 --seed 27182818 --id-offset 400000 --output data/release-confirmation.csv --snapshot-output data/release-current.csv
+python -m ml.promotion --candidate ml/artifacts/my-release --parent ml/artifacts/advanced --baseline ml/artifacts/quality-baseline --data data/release-confirmation.csv --output data/release-report.json --record
+python -m ml.artifact_manifest create ml/artifacts/my-release
+python -m ml.artifact_manifest verify ml/artifacts/my-release
+```
+
+Каждый шаг должен завершиться успешно; отказ допуска не обходится редактированием
+отчёта. Эти команды воспроизводят эксперимент; версия артефакта включает время
+обучения и будет новой. Для следующего исследования нужен новый закрытый набор.
+
+Установка готового пакета в основной Docker-volume (из корня, при запущенном
+учебном ML-контейнере): `docker compose -f infra/docker-compose.yml cp ml/artifacts/my-release ml:/app/ml/artifacts/`.
+Затем в `.env` задайте `ML_ARTIFACT_MODE=approved` и
+`ML_CONTAINER_MODEL_DIR=/app/ml/artifacts/my-release`, выполните `make up` и
+проверьте версию через `/model/info`. Volume сохраняет установленные каталоги.
+Для отката укажите каталог предыдущего пакета с действующим допуском и снова
+выполните `make up`; старый недопущенный пакет в approved-режиме не запустится.
+
+В Docker задаются `ML_ARTIFACT_MODE=approved` и `ML_CONTAINER_MODEL_DIR` — путь
+к заранее установленному пакету в model volume. Хостовый `ML_MODEL_DIR` остаётся
+путём для запуска с хоста. В approved-режиме при ошибке не выполняется обучение
+другой модели. Для отката выбирается другой неизменённый допущенный пакет.
+
+Прогноз теперь содержит `validity`, `validity_reasons`, `ready_date_interval`.
+Проверяется возраст по `training_age_range`; полнота телеметрии остаётся отдельной
+обязательной проверкой SQL/backend. Для старого артефакта без области — `unknown`.
+За пределами возраста интервал отсутствует. Применимый интервал использует
+существующий радиус split conformal по максимуму остатка партии, с номинальным
+покрытием всей траектории 7–42 суток для сопоставимых партий. Это не гарантия
+готовности конкретной партии и не оценка причинного действия режима.
+
 Рабочий прототип с интеграцией backend: прогноз даты готовности партии и классификация
 риска брака (`low`, `medium`, `high`) с тремя SHAP-факторами. Python 3.12+,
 FastAPI, pandas/numpy, scikit-learn, LightGBM, SHAP, joblib, SQLAlchemy/psycopg.

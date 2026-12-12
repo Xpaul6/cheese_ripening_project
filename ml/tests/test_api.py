@@ -87,6 +87,19 @@ def test_future_rows_do_not_change_inference(model_dir, training_data, snapshot,
     assert model.predict(training_data, model_now, [1]) == model.predict(snapshot, model_now, [1])
 
 
+def test_api_marks_extrapolation_without_calibrated_interval(model_dir, training_data, tmp_path):
+    rows = training_data[training_data.batch_id == 1]
+    source = tmp_path / "completed.csv"
+    rows.to_csv(source, index=False)
+    with TestClient(create_app(model_dir, CsvRepository(source))) as api:
+        response = api.post("/predict", json={"batch_ids": [1]})
+        assert response.status_code == 200, response.text
+        result = response.json()["predictions"][0]
+        assert result["validity"] == "out_of_domain"
+        assert result["validity_reasons"] == ["age_outside_training_range"]
+        assert result.get("ready_date_interval") is None
+
+
 def test_negative_days_left_clamped(model_dir, snapshot, model_now, monkeypatch):
     model = PredictionModel(model_dir)
     monkeypatch.setattr(model.regressor, "predict", lambda x: np.zeros(len(x)))

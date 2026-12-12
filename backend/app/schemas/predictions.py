@@ -26,6 +26,9 @@ class PredictionOut(BaseModel):
     probabilities: dict[Risk, Annotated[FiniteFloat, Field(ge=0, le=1)]]
     top_factors: list[FactorOut] = Field(max_length=3)
     model_version: str = "unknown"
+    validity: Literal["in_domain", "out_of_domain", "unknown"] = "unknown"
+    validity_reasons: list[str] = Field(default_factory=list)
+    ready_date_interval: "ReadyDateInterval | None" = None
 
     @model_validator(mode="after")
     def validate_probabilities(self):
@@ -35,7 +38,26 @@ class PredictionOut(BaseModel):
             raise ValueError("Сумма вероятностей должна быть равна 1")
         if self.probabilities[self.risk_level] < max(self.probabilities.values()) - 1e-8:
             raise ValueError("Класс риска не соответствует вероятностям")
+        if self.ready_date_interval is not None:
+            band = self.ready_date_interval
+            if (
+                self.validity != "in_domain"
+                or not band.lower <= self.ready_date <= band.upper
+                or band.lower < self.computed_at.date()
+            ):
+                raise ValueError("Интервал не соответствует применимости или точечному прогнозу")
         return self
+
+
+class ReadyDateInterval(BaseModel):
+    lower: date
+    upper: date
+    confidence: Annotated[FiniteFloat, Field(gt=0, lt=1)]
+    method: Literal["split_conformal_max_residual_per_batch"]
+    scope: Literal["simultaneous_ages_7_42"]
+
+
+PredictionOut.model_rebuild()
 
 
 class MassCheckIn(BaseModel):

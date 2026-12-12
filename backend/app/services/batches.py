@@ -147,6 +147,9 @@ def details(session: Session, batch: Batch, now: datetime) -> BatchDetails:
             probabilities=latest.probabilities,
             top_factors=latest.top_factors,
             model_version=latest.model_version,
+            validity=latest.validity,
+            validity_reasons=latest.validity_reasons,
+            ready_date_interval=latest.ready_date_interval,
         )
         if (
             status == "ready"

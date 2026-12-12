@@ -49,6 +49,9 @@ class Prediction(BaseModel):
     risk_level: Literal["low", "medium", "high"]
     probabilities: dict[str, float]
     top_factors: list[Factor]
+    validity: Literal["in_domain", "out_of_domain", "unknown"] = "unknown"
+    validity_reasons: list[str] = Field(default_factory=list)
+    ready_date_interval: dict | None = None
 
 
 class PredictResponse(BaseModel):

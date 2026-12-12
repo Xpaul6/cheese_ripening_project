@@ -147,11 +147,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--batches", type=int, default=200)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--id-offset", type=int, default=0, help="Separate ID namespace for independent cohorts"
+    )
     parser.add_argument("--profile", choices=["simple", "varied"], default="simple")
     parser.add_argument("--output", type=Path, default=Path("data/batches.csv"))
     parser.add_argument("--snapshot-output", type=Path, default=Path("data/current.csv"))
     args = parser.parse_args()
+    if args.id_offset < 0:
+        parser.error("--id-offset must be non-negative")
     frame = generate_batches(args.batches, args.seed, args.profile)
+    frame["batch_id"] += args.id_offset
     args.output.parent.mkdir(parents=True, exist_ok=True)
     frame.to_csv(args.output, index=False)
     # All batches are active at this shared model time; labels are removed.

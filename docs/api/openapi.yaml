@@ -1417,6 +1417,10 @@ components:
 
     Prediction:
       type: object
+      description: |
+        validity относится к обученному диапазону возраста; полнота телеметрии
+        проверяется отдельно. Номинальное покрытие интервала относится к траектории
+        сопоставимых партий в возрасте 7–42 суток, не к персональной гарантии.
       required: [batch_id, computed_at, ready_date, risk_level]
       properties:
         batch_id:
@@ -1427,6 +1431,35 @@ components:
         model_version:
           type: string
           description: Версия сохранённого прогноза (backend).
+        validity:
+          type: string
+          enum: [in_domain, out_of_domain, unknown]
+          default: unknown
+        validity_reasons:
+          type: array
+          items:
+            type: string
+          description: Коды причин, например age_outside_training_range, missing_age_domain.
+        ready_date_interval:
+          type: [object, "null"]
+          required: [lower, upper, confidence, method, scope]
+          properties:
+            lower:
+              type: string
+              format: date
+            upper:
+              type: string
+              format: date
+            confidence:
+              type: number
+              exclusiveMinimum: 0
+              exclusiveMaximum: 1
+            method:
+              type: string
+              enum: [split_conformal_max_residual_per_batch]
+            scope:
+              type: string
+              enum: [simultaneous_ages_7_42]
         ready_date:
           type: string
           format: date

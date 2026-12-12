@@ -12,8 +12,10 @@ from sklearn.metrics import f1_score
 from ml.advanced_features import build_advanced_features
 from ml.evaluation import evaluate
 from ml.features import RISK_LEVELS
+from ml.release_rules import RULES_VERSION
 from ml.serve.model import PredictionModel
 
+CONTROL_AGES = ["7", "14", "21", "30", "42"]
 RULES = {
     "min_f1_gain": 0.01,
     "min_paired_ci_lower_gain": 0.0,
@@ -62,10 +64,15 @@ def assess(candidate, reference, ci):
         "macro_f1_gain": c["macro_f1"] - r["macro_f1"] >= RULES["min_f1_gain"],
         "paired_f1_ci": ci[0] > RULES["min_paired_ci_lower_gain"],
         "high_recall": high_recall(c) >= high_recall(r) - RULES["max_high_recall_drop"],
+        "all_ages_high_recall": all(
+            high_recall(candidate["by_age"][age])
+            >= high_recall(reference["by_age"][age]) - RULES["max_high_recall_drop"]
+            for age in CONTROL_AGES
+        ),
         "all_ages_f1": all(
             candidate["by_age"][age]["macro_f1"]
             >= reference["by_age"][age]["macro_f1"] - RULES["max_age_f1_drop"]
-            for age in ["7", "14", "21", "30", "42"]
+            for age in CONTROL_AGES
         ),
         "log_loss": c["log_loss"] <= r["log_loss"] * RULES["max_log_loss_ratio"],
         "brier": c["brier_multiclass"] <= r["brier_multiclass"] * RULES["max_brier_ratio"],
@@ -125,6 +132,7 @@ def validate_candidate(candidate_dir, parent_dir, baseline_dir, source, *, repea
     return {
         "status": "passed" if passed else "rejected",
         "rules": RULES,
+        "rules_version": RULES_VERSION,
         "scope": "fresh_confirmation_synthetic_varied",
         "data_sha256": source_hash,
         "batches": int(rows.batch_id.nunique()),
