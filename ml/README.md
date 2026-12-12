@@ -437,7 +437,7 @@ Macro-F1 в возрасте 30 суток: baseline 0.8271, прежний ан
 
 ```bash
 python -m pytest ml/tests
-python -m ruff check ml emulator/generator.py
+python -m ruff check ml emulator/generator.py emulator/directional.py
 node --check ml/serve/static/app.js
 python -m ml.smoke
 python -m ml.smoke --advanced
@@ -495,3 +495,9 @@ ID от 100001. Для каждого сценария считаются мет
 `ml.promotion` предназначена для прежней схемы v2; выпуск v3 требует отдельного
 допуска с поддержкой новой схемы и независимой проверкой против рабочей модели.
 Сравнивать числа нового профиля с прежними метриками `varied` напрямую нельзя.
+
+Результаты прогона 12.12.2026 и ограничения кандидата: [отчёт](../docs/ml-directional-evaluation.md).
+На mixed F1_30 вырос с 0.7396 до 0.8867, MAE срока снизилась с 4.14 до 1.30 суток.
+При переохлаждении пропущены все 14 партий high; покрытие интервалов под сдвигом
+распределения недостаточно. Кандидат `ml/artifacts/directional-20261212` остаётся
+экспериментальным и не заменяет `reliability-20261212`.
