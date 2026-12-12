@@ -40,7 +40,11 @@ class PredictionOut(BaseModel):
             raise ValueError("Класс риска не соответствует вероятностям")
         if self.ready_date_interval is not None:
             band = self.ready_date_interval
-            if self.validity != "in_domain" or not band.lower <= self.ready_date <= band.upper:
+            if (
+                self.validity != "in_domain"
+                or not band.lower <= self.ready_date <= band.upper
+                or band.lower < self.computed_at.date()
+            ):
                 raise ValueError("Интервал не соответствует применимости или точечному прогнозу")
         return self
 

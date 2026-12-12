@@ -102,6 +102,24 @@ def test_card_snapshot_does_not_block_clock_updates(client, db_sessions, monkeyp
     assert client.get(f"/api/v1/batches/{batch_id}").status_code == 200
 
 
+def test_interval_cannot_start_before_model_computation_date():
+    from backend.app.schemas.predictions import PredictionOut
+
+    raw = prediction(1, START)
+    raw.update(
+        validity="in_domain",
+        ready_date_interval={
+            "lower": (START.date() - timedelta(days=1)).isoformat(),
+            "upper": (START.date() + timedelta(days=7)).isoformat(),
+            "confidence": 0.9,
+            "method": "split_conformal_max_residual_per_batch",
+            "scope": "simultaneous_ages_7_42",
+        },
+    )
+    with pytest.raises(ValueError, match="Интервал"):
+        PredictionOut.model_validate(raw)
+
+
 def test_daily_features_exclude_anomalies_and_use_known_mass(client, db_sessions):
     batch_id = history(db_sessions)
     with db_sessions.begin() as session:
