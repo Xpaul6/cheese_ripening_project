@@ -6,10 +6,18 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from emulator.directional import SCENARIOS, generate_directional_batches
 
-def generate_batches(n_batches: int = 200, seed: int = 42, profile: str = "simple") -> pd.DataFrame:
+
+def generate_batches(
+    n_batches: int = 200, seed: int = 42, profile: str = "simple", *, scenario: str = "mixed"
+) -> pd.DataFrame:
     if n_batches < 3:
         raise ValueError("Нужно минимум 3 партии")
+    if profile == "directional":
+        return generate_directional_batches(n_batches, seed, scenario)
+    if scenario != "mixed":
+        raise ValueError("Сценарии доступны только для directional")
     if profile == "varied":
         return generate_varied_batches(n_batches, seed)
     if profile != "simple":
@@ -150,13 +158,14 @@ def main():
     parser.add_argument(
         "--id-offset", type=int, default=0, help="Separate ID namespace for independent cohorts"
     )
-    parser.add_argument("--profile", choices=["simple", "varied"], default="simple")
+    parser.add_argument("--profile", choices=["simple", "varied", "directional"], default="simple")
+    parser.add_argument("--scenario", choices=SCENARIOS, default="mixed")
     parser.add_argument("--output", type=Path, default=Path("data/batches.csv"))
     parser.add_argument("--snapshot-output", type=Path, default=Path("data/current.csv"))
     args = parser.parse_args()
     if args.id_offset < 0:
         parser.error("--id-offset must be non-negative")
-    frame = generate_batches(args.batches, args.seed, args.profile)
+    frame = generate_batches(args.batches, args.seed, args.profile, scenario=args.scenario)
     frame["batch_id"] += args.id_offset
     args.output.parent.mkdir(parents=True, exist_ok=True)
     frame.to_csv(args.output, index=False)

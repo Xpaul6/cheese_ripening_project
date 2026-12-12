@@ -17,6 +17,7 @@ RUN pip install --no-cache-dir -r ml/requirements.txt
 
 COPY ml ml
 COPY emulator/generator.py emulator/generator.py
+COPY emulator/directional.py emulator/directional.py
 COPY emulator/__init__.py emulator/__init__.py
 
 COPY ml/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh

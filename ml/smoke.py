@@ -22,15 +22,27 @@ from ml.train import train
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--advanced", action="store_true")
+    parser.add_argument("--directional", action="store_true")
     args = parser.parse_args()
+    if args.directional:
+        args.advanced = True
     with tempfile.TemporaryDirectory(prefix="cheese-ml-") as temporary:
         directory = Path(temporary)
-        count = 90 if args.advanced else 30
-        data = generate_batches(count, seed=17)
+        count = 120 if args.directional else 90 if args.advanced else 30
+        data = generate_batches(
+            count, seed=17, profile="directional" if args.directional else "simple"
+        )
         source = directory / "batches.csv"
         data.to_csv(source, index=False)
         model_dir = (
-            train_advanced(source, directory / "model", seed=17, n_estimators=12, members=2)
+            train_advanced(
+                source,
+                directory / "model",
+                seed=17,
+                n_estimators=12,
+                members=2,
+                feature_schema=3 if args.directional else 2,
+            )
             if args.advanced
             else train(source, directory / "model", seed=17, n_estimators=30)
         )

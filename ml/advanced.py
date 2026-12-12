@@ -13,7 +13,8 @@ import pandas as pd
 from lightgbm import LGBMClassifier, LGBMRegressor
 from sklearn.model_selection import train_test_split
 
-from ml.advanced_features import ADVANCED_FEATURES, SCHEMA_VERSION, build_advanced_features
+from ml.advanced_features import ADVANCED_FEATURES, build_advanced_features
+from ml.directional_features import DIRECTIONAL_FEATURES, build_directional_features
 from ml.ensemble import RegressionEnsemble, RiskEnsemble, conformal_radius
 from ml.evaluation import evaluate
 from ml.features import RISK_LEVELS
@@ -22,8 +23,20 @@ from ml.tuning import batch_weights, tune_parameters
 
 
 def train_advanced(
-    csv_path, output=None, *, seed=42, members=5, n_estimators=300, tune=False, reference_info=None
+    csv_path,
+    output=None,
+    *,
+    seed=42,
+    members=5,
+    n_estimators=300,
+    tune=False,
+    reference_info=None,
+    feature_schema=2,
 ):
+    if feature_schema not in (2, 3):
+        raise ValueError("feature_schema должен быть 2 или 3")
+    features = DIRECTIONAL_FEATURES if feature_schema == 3 else ADVANCED_FEATURES
+    builder = build_directional_features if feature_schema == 3 else build_advanced_features
     csv_path = Path(csv_path)
     output = Path(output) if output is not None else None
     if output is not None and output.exists():
@@ -31,7 +44,7 @@ def train_advanced(
     if not 2 <= members <= 10:
         raise ValueError("Нужно от 2 до 10 участников ансамбля")
     data_hash = hashlib.sha256(csv_path.read_bytes()).hexdigest()
-    frame = build_advanced_features(pd.read_csv(csv_path), training=True)
+    frame = builder(pd.read_csv(csv_path), training=True)
     latest = frame.groupby("batch_id").tail(1)
     if (latest.age_days < np.ceil(latest.ready_age_days)).any():
         raise ValueError("Нужны завершённые партии")
@@ -60,6 +73,20 @@ def train_advanced(
     probability, interval = train_test_split(
         calibration, test_size=0.5, stratify=batches.loc[calibration], random_state=seed + 2
     )
+    # Reuse all partitions, not just the outer split. Sorting IDs in model_info
+    # changes sklearn's input order and would otherwise silently change fit rows.
+    if reference_info is not None and "fit_batch_ids" in reference["split"]:
+        fit, probability, interval = (
+            np.asarray(reference["split"][f"{name}_batch_ids"])
+            for name in ("fit", "probability", "interval")
+        )
+        parts = [set(map(int, ids)) for ids in (fit, probability, interval)]
+        if (
+            set.union(*parts) != set(outer_train)
+            or sum(map(len, parts)) != len(outer_train)
+            or any(len(ids) != len(set(ids)) for ids in (fit, probability, interval))
+        ):
+            raise ValueError("Некорректные внутренние split эталонной версии")
     eligible = frame[frame.age_days.between(7, 42) & (frame.age_days < frame.ready_age_days)]
     rows = {
         name: eligible[eligible.batch_id.isin(ids)]
@@ -98,7 +125,7 @@ def train_advanced(
     reg_params, cls_params, tuning = params, params, None
     if tune:
         reg_params, cls_params, tuning = tune_parameters(
-            rows["fit"], params, seed=seed, feature_names=ADVANCED_FEATURES
+            rows["fit"], params, seed=seed, feature_names=features
         )
     regressors, classifiers = [], []
     training = rows["fit"]
@@ -112,27 +139,26 @@ def train_advanced(
         )
         regressor = LGBMRegressor(**{**reg_params, **settings})
         classifier = LGBMClassifier(objective="multiclass", **{**cls_params, **settings})
-        regressor.fit(training[ADVANCED_FEATURES], training.ready_age_days, sample_weight=weights)
-        classifier.fit(training[ADVANCED_FEATURES], training.risk_level, sample_weight=weights)
+        regressor.fit(training[features], training.ready_age_days, sample_weight=weights)
+        classifier.fit(training[features], training.risk_level, sample_weight=weights)
         regressors.append(regressor)
         classifiers.append(classifier)
         print(f"Ensemble member {member + 1}/{members} trained", flush=True)
     regressor, classifier = RegressionEnsemble(regressors), RiskEnsemble(classifiers)
     calibration_report = classifier.calibrate(
-        rows["probability"][ADVANCED_FEATURES],
+        rows["probability"][features],
         rows["probability"].risk_level,
         batch_weights(rows["probability"]),
     )
     errors = rows["interval"][["batch_id"]].copy()
     errors["error"] = abs(
-        regressor.predict(rows["interval"][ADVANCED_FEATURES])
-        - rows["interval"].ready_age_days.to_numpy()
+        regressor.predict(rows["interval"][features]) - rows["interval"].ready_age_days.to_numpy()
     )
     # One maximum residual per batch gives simultaneous coverage across ages 7..42.
     radius = conformal_radius(errors.groupby("batch_id").error.max().to_numpy())
-    report = evaluate(rows["test"], regressor, classifier, ADVANCED_FEATURES, radius)
+    report = evaluate(rows["test"], regressor, classifier, features, radius)
     # Same fit rows: ablation separates ensemble benefit from extra features.
-    single = evaluate(rows["test"], regressors[0], classifiers[0], ADVANCED_FEATURES)
+    single = evaluate(rows["test"], regressors[0], classifiers[0], features)
     timestamp = datetime.now(UTC)
     version = timestamp.strftime("%Y%m%dT%H%M%S%fZ") + "-" + git_revision()
     output = output or Path("ml/artifacts") / version
@@ -140,8 +166,8 @@ def train_advanced(
         "version": version,
         "trained_at": timestamp.isoformat(),
         "pipeline": "calibrated_ensemble",
-        "feature_schema_version": SCHEMA_VERSION,
-        "features": ADVANCED_FEATURES,
+        "feature_schema_version": feature_schema,
+        "features": features,
         "risk_levels": RISK_LEVELS,
         "seed": seed,
         "ensemble_members": members,
@@ -195,8 +221,8 @@ def train_advanced(
         {
             "regressor": regressor,
             "classifier": classifier,
-            "features": ADVANCED_FEATURES,
-            "feature_schema_version": SCHEMA_VERSION,
+            "features": features,
+            "feature_schema_version": feature_schema,
         },
         output / "models.joblib",
     )
@@ -215,6 +241,7 @@ def main():
     parser.add_argument("--n-estimators", type=int, default=300)
     parser.add_argument("--tune", action="store_true")
     parser.add_argument("--reference-info", type=Path)
+    parser.add_argument("--feature-schema", type=int, choices=[2, 3], default=2)
     args = parser.parse_args()
     output = train_advanced(
         args.data,
@@ -224,6 +251,7 @@ def main():
         n_estimators=args.n_estimators,
         tune=args.tune,
         reference_info=args.reference_info,
+        feature_schema=args.feature_schema,
     )
     print(f"Model saved to {output}")
     print(

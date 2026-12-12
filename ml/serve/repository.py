@@ -94,6 +94,7 @@ class SqlRepository:
                 query = text("""
                     SELECT f.batch_id, f.date, f.age_days, f.hours_out_temp,
                            f.hours_out_rh, f.max_deviation, f.crit_alerts, f.mass_loss_pct,
+                           f.hours_hot, f.hours_cold, f.hours_dry, f.hours_wet, f.degree_hours_hot, f.degree_hours_cold, f.rh_point_hours_dry, f.rh_point_hours_wet,
                            f.observed_minutes, f.expected_minutes,
                            b.started_at, b.initial_mass, b.milk_fat, b.milk_protein,
                            b.milk_acidity, c.period_no

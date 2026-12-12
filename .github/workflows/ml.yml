@@ -7,6 +7,7 @@ on:
       - "ml/**"
       - "backend/**"
       - "emulator/generator.py"
+      - "emulator/directional.py"
       - "docs/api/**"
       - ".github/workflows/ml.yml"
       - "Makefile"
@@ -35,6 +36,7 @@ jobs:
       - run: make test-ml
       - run: make smoke-ml
       - run: python -m ml.smoke --advanced
+      - run: python -m ml.smoke --directional
       - run: make api-docs
 
   backend-integration:

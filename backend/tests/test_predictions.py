@@ -147,6 +147,11 @@ def test_daily_features_exclude_anomalies_and_use_known_mass(client, db_sessions
         assert rows[0].expected_minutes == 1440
         assert rows[0].hours_out_temp == pytest.approx(59 / 60)
         assert rows[0].hours_out_rh == pytest.approx(119 / 60)
+        assert rows[0].hours_hot == pytest.approx(59 / 60)
+        assert rows[0].hours_wet == pytest.approx(119 / 60)
+        assert rows[0].degree_hours_hot == pytest.approx(59 / 60)
+        assert rows[0].rh_point_hours_wet == pytest.approx(119 / 60)
+        assert rows[0].hours_cold == rows[0].hours_dry == 0
         assert rows[0].crit_alerts == 1
         assert rows[0].mass_loss_pct == pytest.approx(2)
         assert rows[1].mass_loss_pct == pytest.approx(
@@ -167,6 +172,58 @@ def test_missing_history_never_becomes_normal_conditions(client, db_sessions):
     card = client.get(f"/api/v1/batches/{batch_id}").json()
     assert card["prediction"] is None
     assert card["prediction_status"] == "waiting_data"
+
+
+def test_directional_doses_deduplicate_minutes_and_exclude_anomalies(client, db_sessions):
+    batch_id = history(db_sessions, days=1)
+    with db_sessions.begin() as session:
+        session.execute(
+            text("""
+            UPDATE readings SET temperature=CASE WHEN ts < :hour1 THEN 18
+                                                 WHEN ts < :hour2 THEN 12 ELSE 14 END,
+                                humidity=CASE WHEN ts < :hour1 THEN 94
+                                              WHEN ts < :hour2 THEN 86 ELSE 88 END
+        """),
+            {"hour1": START + timedelta(hours=1), "hour2": START + timedelta(hours=2)},
+        )
+        session.add(
+            Reading(
+                camera_id=2,
+                ts=START + timedelta(seconds=20),
+                temperature=20,
+                humidity=97,
+                is_anomaly=False,
+            )
+        )
+        session.add(
+            Reading(
+                camera_id=2,
+                ts=START + timedelta(seconds=40),
+                temperature=100,
+                humidity=100,
+                is_anomaly=True,
+            )
+        )
+        session.flush()
+        complete, _ = aggregate_daily_features(
+            session, session.get_one(Batch, batch_id), START + timedelta(days=1)
+        )
+        assert complete
+        row = session.scalar(select(BatchDailyFeature))
+        assert row.observed_minutes == 1439
+        assert row.hours_hot == row.hours_wet == pytest.approx(59 / 60)
+        assert row.hours_cold == row.hours_dry == 1
+        assert row.degree_hours_hot == pytest.approx((59 * 2 + 2) / 60)
+        assert row.rh_point_hours_wet == pytest.approx((59 * 2 + 3) / 60)
+        assert row.degree_hours_cold == row.rh_point_hours_dry == 2
+        # Reaggregation replaces legacy NULLs and remains idempotent.
+        row.hours_hot = None
+        session.flush()
+        aggregate_daily_features(
+            session, session.get_one(Batch, batch_id), START + timedelta(days=1)
+        )
+        session.expire_all()
+        assert session.scalar(select(BatchDailyFeature)).hours_hot == pytest.approx(59 / 60)
 
 
 def test_refresh_is_daily_and_preserves_last_good_forecast(client, db_sessions):
@@ -313,22 +370,36 @@ def test_regime_change_and_camera_move_are_historical(client, db_sessions):
         assert complete
         row = session.scalar(select(BatchDailyFeature))
         assert row.hours_out_temp == pytest.approx(6 + 59 / 60)
+        assert row.hours_hot == pytest.approx(59 / 60)
+        assert row.hours_cold == pytest.approx(6)
+        assert row.degree_hours_cold == pytest.approx(6)
+        assert row.hours_dry == 0  # Camera 3 has a different humidity regime.
         assert row.observed_minutes == 1439
 
 
-def test_real_ml_reads_sql_and_backend_saves_response(client, db_sessions, tmp_path):
+@pytest.mark.parametrize("schema", [1, 3])
+def test_real_ml_reads_sql_and_backend_saves_response(client, db_sessions, tmp_path, schema):
     pytest.importorskip("lightgbm")
     from fastapi.testclient import TestClient
 
     from emulator.generator import generate_batches
+    from ml.advanced import train_advanced
     from ml.serve.app import create_app
     from ml.serve.repository import SqlRepository
     from ml.train import train
 
     batch_id = history(db_sessions)
     source = tmp_path / "training.csv"
-    generate_batches(30, seed=17).to_csv(source, index=False)
-    model_dir = train(source, tmp_path / "model", seed=17, n_estimators=10)
+    generate_batches(
+        120 if schema == 3 else 30, seed=17, profile="directional" if schema == 3 else "simple"
+    ).to_csv(source, index=False)
+    model_dir = (
+        train_advanced(
+            source, tmp_path / "model", seed=17, n_estimators=10, members=2, feature_schema=3
+        )
+        if schema == 3
+        else train(source, tmp_path / "model", seed=17, n_estimators=10)
+    )
     repository = SqlRepository("postgresql+psycopg://", engine=db_sessions.kw["bind"])
     with TestClient(create_app(model_dir, repository)) as ml_client:
 
@@ -344,6 +415,13 @@ def test_real_ml_reads_sql_and_backend_saves_response(client, db_sessions, tmp_p
         assert card["prediction"]["model_version"] != "unknown"
         assert len(card["prediction"]["top_factors"]) == 3
         assert card["prediction"]["computed_at"].startswith("2026-11-03T02:00:00")
+        if schema == 3:
+            with db_sessions.begin() as session:
+                row = session.get_one(
+                    BatchDailyFeature, (batch_id, START.date() + timedelta(days=1))
+                )
+                row.hours_hot = None
+            assert ml_client.post("/predict", json={"batch_ids": [batch_id]}).status_code == 409
         with db_sessions.begin() as session:
             session.get_one(
                 BatchDailyFeature, (batch_id, START.date() + timedelta(days=1))
