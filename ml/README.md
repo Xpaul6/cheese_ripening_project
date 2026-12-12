@@ -28,6 +28,30 @@ baseline). Recall high на 42-е сутки: 0.9654 / 0.9224 / 0.9591. Конт
 SQL-прогноз и сохранение версии после пересоздания контейнеров. Флаг несовместим
 с `--small-model`; CI продолжает использовать малую учебную фикстуру.
 
+Восстановление пакета из чистого checkout: сначала выполните приведённый ниже
+бенчмарк на 900 партиях, создав каталоги `quality-baseline` и `advanced`, затем:
+
+```powershell
+python -m emulator.generator --profile varied --batches 4500 --seed 873601 --id-offset 100000 --output data/risk/training.csv --snapshot-output data/risk/current.csv
+python -m ml.risk_training --parent ml/artifacts/advanced --data data/risk/training.csv --output ml/artifacts/my-release --high-recall-floor 0.96
+python -m emulator.generator --profile varied --batches 2000 --seed 27182818 --id-offset 400000 --output data/release-confirmation.csv --snapshot-output data/release-current.csv
+python -m ml.promotion --candidate ml/artifacts/my-release --parent ml/artifacts/advanced --baseline ml/artifacts/quality-baseline --data data/release-confirmation.csv --output data/release-report.json --record
+python -m ml.artifact_manifest create ml/artifacts/my-release
+python -m ml.artifact_manifest verify ml/artifacts/my-release
+```
+
+Каждый шаг должен завершиться успешно; отказ допуска не обходится редактированием
+отчёта. Эти команды воспроизводят эксперимент; версия артефакта включает время
+обучения и будет новой. Для следующего исследования нужен новый закрытый набор.
+
+Установка готового пакета в основной Docker-volume (из корня, при запущенном
+учебном ML-контейнере): `docker compose -f infra/docker-compose.yml cp ml/artifacts/my-release ml:/app/ml/artifacts/`.
+Затем в `.env` задайте `ML_ARTIFACT_MODE=approved` и
+`ML_CONTAINER_MODEL_DIR=/app/ml/artifacts/my-release`, выполните `make up` и
+проверьте версию через `/model/info`. Volume сохраняет установленные каталоги.
+Для отката укажите каталог предыдущего пакета с действующим допуском и снова
+выполните `make up`; старый недопущенный пакет в approved-режиме не запустится.
+
 В Docker задаются `ML_ARTIFACT_MODE=approved` и `ML_CONTAINER_MODEL_DIR` — путь
 к заранее установленному пакету в model volume. Хостовый `ML_MODEL_DIR` остаётся
 путём для запуска с хоста. В approved-режиме при ошибке не выполняется обучение

@@ -13,6 +13,29 @@ def test_generator_reproducibility_and_all_risks():
     assert set(data.risk_level) == {"low", "medium", "high"}
 
 
+def test_generator_cli_preserves_separate_cohort_ids(tmp_path, monkeypatch):
+    from emulator.generator import main
+
+    training, snapshot = tmp_path / "training.csv", tmp_path / "snapshot.csv"
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "generator",
+            "--batches",
+            "3",
+            "--id-offset",
+            "100",
+            "--output",
+            str(training),
+            "--snapshot-output",
+            str(snapshot),
+        ],
+    )
+    main()
+    assert set(pd.read_csv(training).batch_id) == {101, 102, 103}
+    assert set(pd.read_csv(snapshot).batch_id) == {101, 102, 103}
+
+
 def test_features_use_only_observed_prefix(training_data):
     full = build_features(training_data, training=True)
     prefix = build_features(training_data[training_data.age_days <= 15], training=True)
